@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Công lương kinh doanh</title>
+<title>Nhóm Kinh Doanh</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap">
 <style>
 :root{--bg:#eef1f2;--card:#fff;--ink:#17252d;--mute:#5d6e78;--line:#d3dcdf;--acc:#e8553e;--accink:#fff;--work:#1f6f8b;--plan:#cfe3ea;--good:#1c7a4a;--bad:#b3362b;
@@ -50,7 +50,7 @@ tfoot td{font-weight:700}
 #msg{background:var(--card);border:1px solid var(--bad);border-radius:8px;padding:8px 12px}
 </style></head><body>
 <div class="wrap">
-<header><h1>Công lương kinh doanh</h1><nav id="nav"></nav></header>
+<header><h1>Nhóm Kinh Doanh</h1><nav id="nav"></nav></header>
 <div id="msg" role="status" hidden></div>
 <main id="view" style="display:flex;flex-direction:column;gap:12px"><p class="mute">Đang tải dữ liệu…</p></main>
 </div>
@@ -238,11 +238,69 @@ function vCC(){
   return h;
 }
 
+/* ===== đọc lịch ca từ file Excel quản lý đã sắp xếp ===== */
+let lpend=null;
+const loadXLSX=()=>window.XLSX?Promise.resolve():new Promise((ok,no)=>{const x=document.createElement('script');x.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';x.onload=ok;x.onerror=()=>no(new Error('Không tải được bộ đọc Excel. Kiểm tra mạng rồi thử lại.'));document.head.appendChild(x)});
+const norm=v=>String(v??'').normalize('NFC').toLowerCase().replace(/\s+/g,' ').trim();
+const nameKey=v=>norm(v).split(' ').sort().join(' ');          /* "Hồ Trang" khớp "Trang Hồ" */
+const CODE={CS:'S',S:'S','SÁNG':'S',CC:'C',C:'C','CHIỀU':'C',CT:'T',T:'T','TỐI':'T',CHC:'HC',HC:'HC','HÀNH CHÍNH':'HC'};
+function cellDate(v){
+  if(typeof v==='number'&&v>30000&&v<80000){const d=new Date(Math.round((v-25569)*864e5));return d.getUTCFullYear()+'-'+pad(d.getUTCMonth()+1)+'-'+pad(d.getUTCDate())}
+  const t=String(v??'').trim();let m=/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/.exec(t);
+  if(m)return m[3]+'-'+pad(+m[2])+'-'+pad(+m[1]);
+  m=/^(\d{4})-(\d\d)-(\d\d)/.exec(t);return m?m[0]:null;
+}
+const dowOf=v=>{const t=norm(v).replace('thứ','t').replace('chủ nhật','cn').replace(/\s/g,'');return{t2:0,t3:1,t4:2,t5:3,t6:4,t7:5,cn:6}[t]??null};
+function toCode(v){
+  const parts=String(v??'').toUpperCase().normalize('NFC').split(/[,;+\/\n]+/).map(x=>x.trim()).filter(Boolean),set=new Set(),bad=[];
+  for(const x of parts){if(CODE[x])set.add(CODE[x]);else bad.push(x)}
+  return{code:set.has('HC')?'HC':['S','C','T'].filter(k=>set.has(k)).join('+'),bad};
+}
+async function readLich(file){
+  await loadXLSX();
+  const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
+  const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:''});
+  let hr=-1,cols={};
+  for(let r=0;r<Math.min(rows.length,15)&&hr<0;r++){const m={};rows[r].forEach((v,c)=>{const d=cellDate(v);if(d)m[c]=d});if(Object.keys(m).length)[hr,cols]=[r,m]}
+  /* không có ngày thì dùng hàng "Thứ 2 … CN" và tuần đang mở */
+  for(let r=0;r<Math.min(rows.length,15)&&hr<0;r++){const m={};rows[r].forEach((v,c)=>{const i=dowOf(v);if(i!==null)m[c]=shift(week,i)});if(Object.keys(m).length>=3)[hr,cols]=[r,m]}
+  if(hr<0)throw new Error('Không tìm thấy hàng ngày (dd/mm/yyyy) hoặc hàng Thứ 2 … CN trong file.');
+  let nc=0;for(let r=0;r<=hr;r++){const c=rows[r].findIndex(v=>/họ|tên/.test(norm(v)));if(c>=0){nc=c;break}}
+  const byKey={};for(const e of emps())byKey[nameKey(e.name)]=e.id;
+  const docs={},miss=[],bad=new Set();let n=0,cells=0;
+  for(let r=hr+1;r<rows.length;r++){
+    const name=String(rows[r][nc]??'').trim();if(!name)continue;
+    const id=byKey[nameKey(name)];if(!id){miss.push(name);continue}
+    n++;
+    for(const[c,d]of Object.entries(cols)){
+      const{code,bad:b}=toCode(rows[r][c]);b.forEach(x=>bad.add(x));
+      const k=id+'_'+mon(d),doc=docs[k]||(docs[k]={emp:id,week:mon(d),days:{...((S.lich[k]||{}).days||{})}});
+      if(code){doc.days[wd(d)]=code;cells++}else delete doc.days[wd(d)];
+    }
+  }
+  if(!n)throw new Error('Không khớp được tên nhân viên nào trong file với danh sách trong app.');
+  return{docs,n,cells,miss,bad:[...bad],weeks:[...new Set(Object.values(cols).map(mon))].sort(),days:Object.keys(cols).length,file:file.name};
+}
+async function applyLich(){
+  if(working||!lpend)return;working=true;say('Đang cập nhật lịch…');
+  try{await queue;apply(await api('lich',{docs:lpend.docs}));week=lpend.weeks[0];say('Đã cập nhật lịch cho '+lpend.n+' người từ file '+lpend.file+'.');lpend=null}
+  catch(e){working=false;return fault(e)}
+  working=false;render(true);
+}
+const lichUpload=()=>{
+  let h=`<section class="card"><div class="top"><b>Tải lịch từ file Excel</b><input type="file" id="lfile" accept=".xlsx,.xls,.csv"></div>
+  <span class="mute">Cột họ tên, một hàng ngày (dd/mm/yyyy). Mã ca: CS sáng, CC chiều, CT tối, CHC hành chính; nhiều ca ghi CS,CC. Ô trống là nghỉ. Lịch đổi thì tải lại file, các ngày trong file sẽ được thay mới.</span>`;
+  if(lpend){const p=lpend,wk=p.weeks.map(w=>dmy(w).slice(0,5)+'–'+dmy(shift(w,6)).slice(0,5)).join(', ');
+    h+=`<div class="card" style="border-color:var(--acc)"><b>${esc(p.file)}</b><span>Đọc được <b>${p.n}</b> người · ${p.days} ngày · ${p.cells} ô có ca · tuần ${esc(wk)}</span>
+    ${p.miss.length?`<span class="bad">Không khớp tên (bỏ qua): ${esc(p.miss.join(', '))}</span>`:''}${p.bad.length?`<span class="bad">Mã ca không hiểu (bỏ qua): ${esc(p.bad.join(', '))}</span>`:''}
+    <div class="bar"><button class="pri" data-act="lichok">Áp dụng lịch</button><button data-act="lichno">Huỷ</button></div></div>`}
+  return h+'</section>';
+};
 /* ===== quản lý: lịch phân ca theo tuần ===== */
 function vLich(){
   const c=cfg(),list=emps(),ds=[0,1,2,3,4,5,6].map(i=>shift(week,i));
   let h=`<div class="bar"><button data-act="week" data-v="-7" aria-label="Tuần trước">‹</button><label>Tuần có ngày <input type="date" id="week" value="${week}"></label><button data-act="week" data-v="7" aria-label="Tuần sau">›</button><button data-act="thisweek">Tuần này</button><button data-act="copyweek">Chép lịch tuần trước</button></div>
-  <p class="mute">${Object.entries(c.shifts).map(([k,s])=>`${s[0]} ${s[1]}–${s[2]}`).join(' · ')}</p>`;
+  <p class="mute">${Object.entries(c.shifts).map(([k,s])=>`${s[0]} ${s[1]}–${s[2]}`).join(' · ')}</p>${lichUpload()}`;
   if(!list.length)return h+emptyCard();
   h+=`<div class="scroll"><table class="lich"><thead><tr><th>Nhân viên</th>${ds.map((d,i)=>`<th>${DOW[i]} ${d.slice(8)}/${d.slice(5,7)}</th>`).join('')}</tr></thead><tbody>${list.map(e=>`<tr><td><b>${esc(e.name)}</b><br><span class="mute">${LOC[e.loc]||''}</span></td>${ds.map((d,i)=>{const v=plan(e.id,d);return `<td><select id="l-${e.id}-${i}" data-f="lich" data-e="${e.id}" data-i="${i}" aria-label="${esc(e.name)} ${DOW[i]}">${OPTS.map(([k,l])=>`<option value="${k}"${k===v?' selected':''}>${l}</option>`).join('')}</select></td>`}).join('')}</tr>`).join('')}</tbody>
   <tfoot><tr><td>Số người / ngày</td>${ds.map(d=>`<td class="num">${list.filter(e=>plan(e.id,d)).length}</td>`).join('')}</tr></tfoot></table></div>`;
@@ -490,6 +548,8 @@ document.addEventListener('click',ev=>{
   else if(act==='addseg')return editDay(e,date,day=>{if(day.segs.length<2)day.segs.push({ca:day.segs.length?2:1,in:'',out:''})});
   else if(act==='rmseg')return editDay(e,date,day=>{day.segs.splice(+i,1);day.segs.forEach((s,j)=>s.ca=j?2:1)});
   else if(act==='sel'){sel=e;render(true);$('#slip')?.scrollIntoView({block:'start'});return}
+  else if(act==='lichok')return applyLich();
+  else if(act==='lichno'){lpend=null;say('')}
   else if(act==='chot')return chot(false);
   else if(act==='unchot')return chot(true);
   else if(act==='csv')return copyTable();
@@ -509,6 +569,7 @@ document.addEventListener('change',ev=>{
   if(t.id==='date'){if(t.value)date=t.value;return render()}
   if(t.id==='month'){if(t.value)month=t.value;return render()}
   if(t.id==='pmonth'){pmonth=t.value;return render(true)}
+  if(t.id==='lfile'){const f=t.files[0];t.value='';if(f){say('Đang đọc file…');readLich(f).then(p=>{lpend=p;say('');render(true)}).catch(e=>{lpend=null;say(e.message)})}return}
   if(t.id==='week'){if(t.value)week=mon(t.value);return render(true)}
   if(!f)return;
   const num=()=>t.value===''?null:Number(t.value);
