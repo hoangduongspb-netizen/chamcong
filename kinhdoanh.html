@@ -99,6 +99,7 @@ function hhText(ds,c){
 }
 const dsOf=(id,m)=>(+((S.adj[id+'_'+m]||{}).ds)||0)*1e6;
 function topRank(id,m){
+  if(S.rank)return S.rank[m]??-1;            /* nhân viên: máy chủ chỉ gửi thứ hạng của chính mình */
   const list=Object.keys(S.emps).filter(k=>dsOf(k,m)>0).sort((a,b)=>dsOf(b,m)-dsOf(a,m));
   return list.indexOf(id);
 }
@@ -121,7 +122,7 @@ function payroll(id,month,c,depth=0){
   const income=cb+hh+top+pc+dl+bonus-fine;
   let carry=0;
   if(typeof a.debt==='number')carry=a.debt;
-  else if(depth<120){const pa=S.adj[id+'_'+prevMonth(month)];if(pa&&typeof pa.paid==='number')carry=payroll(id,prevMonth(month),c,depth+1).left}
+  else if(depth<120){const pa=S.adj[id+'_'+prevMonth(month)];if(pa&&pa.slip&&typeof pa.slip.left==='number')carry=pa.slip.left;else if(pa&&typeof pa.paid==='number')carry=payroll(id,prevMonth(month),c,depth+1).left}
   const due=income+carry-ung,paid=typeof a.paid==='number'?a.paid:null;
   return{...m,H,ds,kpi,rate,std,base,over,cb,hh,rk,top,pc,dl,errors,fine,bonus,ung,income,carry,due,paid,left:paid===null?0:due-paid};
 }
@@ -159,7 +160,7 @@ async function api(action,body={}){
   if(!r.ok)throw new Error(r.error);
   return r;
 }
-function apply(r){Object.assign(S,r.S);VER=r.ver}
+function apply(r){Object.assign(S,r.S);if(!r.S.rank)delete S.rank;VER=r.ver}
 async function reload(){
   try{if(token)apply(await api('data'));else S.emps=(await api('names')).emps;ready=true;render(true)}
   catch(e){fault(e)}
@@ -255,6 +256,7 @@ function vBL(){
   const R=rows(),c=cfg();
   let h=`<div class="bar"><label>Tháng <input type="month" id="month" value="${month}"></label><button data-act="csv">Chép bảng lương (dán vào Excel)</button><span class="mute">Tháng ${daysIn(month)} ngày · chuẩn cửa hàng ${daysIn(month)>=31?c.std31:c.std30}h · KPI ${c.kpi}tr</span></div>`;
   if(!R.length)return h+emptyCard();
+  h+=chotBar(R);
   h+=`<section class="card"><h2>Nhập doanh số tháng ${month.slice(5)}/${month.slice(0,4)} (triệu đồng, đơn giao thành công)</h2><div class="slip">${R.map(({e,p})=>`<div class="ln"><span>${esc(e.name)} ${p.rk>=0&&p.rk<3?`<span class="tag good">TOP ${p.rk+1}</span>`:''}<br><span class="mute">${hhText(p.ds,c)}</span></span><input type="number" step="0.1" min="0" inputmode="decimal" id="ds-${e.id}" data-f="adj" data-k="ds" data-e="${e.id}" value="${(S.adj[e.id+'_'+month]||{}).ds??''}" placeholder="0"></div>`).join('')}</div></section>`;
   const fmt=(v,money)=>money?vnd(v):v.toLocaleString('vi-VN');
   h+=`<div class="scroll"><table><thead><tr><th>Nhân viên</th>${COLS.map(x=>`<th>${x[0]}</th>`).join('')}</tr></thead><tbody>${R.map(({e,p})=>`<tr><td><button data-act="sel" data-e="${e.id}">${esc(e.name)}</button></td>${COLS.map(x=>`<td class="num">${fmt(x[1](p),x[2])}</td>`).join('')}</tr>`).join('')}</tbody>
@@ -264,9 +266,7 @@ function vBL(){
   const{e,p}=x,a=S.adj[e.id+'_'+month]||{};
   const L=(k,v,cl='')=>`<div class="ln ${cl}"><span>${k}</span><span class="num">${v}</span></div>`;
   const inp=(k,v,ph)=>`<input type="number" step="1000" inputmode="numeric" id="adj-${k}" data-f="adj" data-k="${k}" data-e="${e.id}" value="${v??''}" placeholder="${ph}">`;
-  const cbTxt=e.loc==='store'
-    ?(p.H>=p.std?`đủ ${p.std}h: ${vnd(p.base)} + ${hm(p.over*60)} vượt × ${vnd(p.rate)}`:`${hm(p.total)} / ${p.std}h × ${vnd(p.base)}`)
-    :`${hm(p.total)} × ${vnd(p.rate)}/giờ`;
+  const cbTxt=cbText(e,p);
   h+=`<section class="card" id="slip"><h2>Phiếu lương ${esc(e.name)} · tháng ${month.slice(5)}/${month.slice(0,4)}</h2>
   <span>${LOC[e.loc]||''} · Doanh số <b class="num">${vnd(p.ds)}</b> · ${p.kpi?`<span class="good">Đạt KPI ${c.kpi}tr, ${vnd(c.rateHi)}/giờ</span>`:`<span class="bad">Chưa đạt KPI ${c.kpi}tr, ${vnd(c.rateLo)}/giờ</span>`}</span>
   ${p.open?`<span class="bad">${p.open} ngày thiếu giờ ra, chưa được tính lượt đó.</span>`:''}<div class="slip"><div>
@@ -287,6 +287,15 @@ function vBL(){
   return h;
 }
 
+const cbText=(e,p)=>e.loc==='store'
+  ?(p.H>=p.std?`đủ ${p.std}h: ${vnd(p.base)} + ${hm(p.over*60)} vượt × ${vnd(p.rate)}`:`${hm(p.total)} / ${p.std}h × ${vnd(p.base)}`)
+  :`${hm(p.total)} × ${vnd(p.rate)}/giờ`;
+const slipLines=(e,p)=>{const c=cfg();return[
+  [`Doanh số (${p.kpi?'đạt':'chưa đạt'} KPI ${c.kpi}tr)`,vnd(p.ds)],['Tổng giờ làm',hm(p.total)],
+  [`Lương cơ bản (${cbText(e,p)})`,vnd(p.cb)],[`Thưởng % doanh số (${hhText(p.ds,c)})`,vnd(p.hh)],[`Thưởng TOP${p.rk>=0&&p.rk<3?' '+(p.rk+1):''}`,vnd(p.top)],
+  ['Phụ cấp',vnd(p.pc)],['Đi lại',vnd(p.dl)],['Thưởng khác',vnd(p.bonus)],[`Lỗi vi phạm (${p.errors} lỗi)`,vnd(-p.fine)],
+  ['Thu nhập tháng này',vnd(p.income),'sum'],['Công nợ tháng trước',vnd(p.carry)],['Tạm ứng',vnd(-p.ung)],['Thực lĩnh',vnd(p.due),'sum'],
+  ['Đã trả',vnd(p.paid??p.due)],['Công nợ chuyển tháng sau',vnd(p.left),'sum']]};
 /* ===== quản lý: nhân viên ===== */
 function vNV(){
   const money=(f,e,l)=>`<label>${l} <input type="number" step="1000" id="${f}-${e.id}" data-f="${f}" data-e="${e.id}" value="${esc(e[f]??0)}"></label>`;
@@ -324,6 +333,43 @@ const locked=()=>!mgr;
 const reqs=()=>Object.entries(S.req).map(([id,r])=>({id,...r})).sort((a,b)=>b.at.localeCompare(a.at));
 const ST={cho:['Chờ duyệt',''],duyet:['Đã duyệt','good'],tuchoi:['Từ chối','bad']};
 const reqText=r=>`Ngày ${esc(dmy(r.date))} · ${r.type==='add'?'thêm '+segTxt(r):r.type==='del'?'xoá '+segTxt(r.old):'sửa '+segTxt(r.old)+' thành '+segTxt(r)}<br><span class="mute">Lý do: ${esc(r.reason)}</span>`;
+let pmonth='',pinNote='',pinOk=false;
+const pinForm=()=>`<form class="card" id="pinf"><h2>Đổi mã PIN</h2><div class="bar"><label>PIN cũ <input id="opin" type="password" inputmode="numeric" autocomplete="off" required style="width:7em"></label><label>PIN mới <input id="npin" type="password" inputmode="numeric" autocomplete="off" required style="width:7em"></label><label>Nhập lại <input id="npin2" type="password" inputmode="numeric" autocomplete="off" required style="width:7em"></label></div><button>Đổi mã PIN</button>${pinNote?`<span class="${pinOk?'good':'bad'}">${esc(pinNote)}</span>`:''}<span class="mute">Mã 4 đến 8 chữ số, không dùng mã dễ đoán như 1111 hay 1234.</span></form>`;
+async function changePin(){
+  if(working)return;
+  const o=$('#opin').value,n=$('#npin').value.trim(),n2=$('#npin2').value.trim();
+  if(n!==n2){pinOk=false;pinNote='Hai lần nhập PIN mới không khớp.';return render(true)}
+  working=true;
+  try{apply(await api('pin',{oldPin:o,newPin:n}));pinOk=true;pinNote='Đã đổi mã PIN. Lần sau đăng nhập bằng mã mới.';for(const k of['opin','npin','npin2'])$('#'+k).value=''}
+  catch(e){working=false;if(e.message==='HET_PHIEN')return fault(e);pinOk=false;pinNote=e.message}
+  working=false;document.activeElement.blur();render(true);
+}
+/* phiếu lương đã chốt của chính nhân viên, xem lại được mọi tháng */
+function kioskSlip(){
+  const ms=Object.values(S.adj).filter(a=>a.emp===who&&a.slip).sort((a,b)=>b.month.localeCompare(a.month));
+  if(!ms.length)return '<section class="card"><h2>Phiếu lương</h2><span class="mute">Chưa có phiếu lương nào được chốt.</span></section>';
+  const a=ms.find(x=>x.month===pmonth)||ms[0];
+  return `<section class="card"><div class="top"><h2>Phiếu lương</h2><select id="pmonth" aria-label="Tháng">${ms.map(x=>`<option value="${esc(x.month)}"${x===a?' selected':''}>Tháng ${esc(x.month.slice(5))}/${esc(x.month.slice(0,4))}</option>`).join('')}</select></div>
+  <span class="mute">Chốt lúc ${esc(a.slip.at||'')}</span>
+  ${(a.slip.lines||[]).map(([k,v,cl])=>`<div class="ln ${cl==='sum'?'sum':''}"><span>${esc(k)}</span><span class="num">${esc(v)}</span></div>`).join('')}
+  <p class="mute">Có thắc mắc về phiếu lương, hãy hỏi trực tiếp quản lý.</p></section>`;
+}
+/* chốt / bỏ chốt phiếu lương cả tháng trong một lần gửi */
+async function chot(undo){
+  if(working)return;working=true;say(undo?'Đang bỏ chốt…':'Đang chốt phiếu lương…');
+  const slips={},d=new Date(),at=pad(d.getHours())+':'+pad(d.getMinutes())+' '+dmy(ymd(d));
+  for(const{e,p}of rows())slips[e.id]=undo?null:{at,lines:slipLines(e,p),left:p.left};
+  try{await queue;apply(await api('chot',{month,slips}));say(undo?'Đã bỏ chốt, nhân viên không còn thấy phiếu tháng này.':'Đã chốt và gửi phiếu lương cho '+Object.keys(slips).length+' người.')}
+  catch(e){working=false;return fault(e)}
+  working=false;render(true);
+}
+/* thanh trạng thái chốt trên bảng lương */
+function chotBar(R){
+  const fz=R.filter(x=>(S.adj[x.e.id+'_'+month]||{}).slip);
+  if(!fz.length)return `<div class="bar"><button class="pri" data-act="chot">Chốt & gửi phiếu lương tháng ${month.slice(5)}/${month.slice(0,4)}</button><span class="mute">Sau khi chốt, nhân viên xem được phiếu của mình và con số được giữ nguyên.</span></div>`;
+  const stale=fz.length<R.length||fz.some(x=>JSON.stringify(S.adj[x.e.id+'_'+month].slip.lines)!==JSON.stringify(slipLines(x.e,x.p)));
+  return `<div class="bar"><span class="tag good">Đã chốt ${fz.length}/${R.length} phiếu lúc ${esc(S.adj[fz[0].e.id+'_'+month].slip.at)}</span>${stale?'<span class="bad">Số liệu đã thay đổi sau khi chốt</span>':''}<button${stale?' class="pri"':''} data-act="chot">Chốt lại</button><button class="del" data-act="unchot">Bỏ chốt</button></div>`;
+}
 function vKiosk(){
   const e=S.emps[who];
   if(!e||e.active===false){
@@ -346,7 +392,8 @@ function vKiosk(){
   <label>Lượt <select id="ridx" data-keep><option value="">Thêm lượt còn thiếu</option>${segs.map((s,i)=>`<option value="${i}">Sửa ${segTxt(s)}</option>`).join('')}</select></label></div>
   <div class="bar"><label>Vào đúng <input type="time" id="rin" data-keep></label><label>Ra đúng <input type="time" id="rout" data-keep></label><label><input type="checkbox" id="rdel"> Xoá lượt đã chọn</label></div>
   <input id="rwhy" data-keep placeholder="Lý do" maxlength="200" required><button class="pri">Gửi quản lý duyệt</button></form>
-  ${mine.length?`<section class="card"><h2>Đơn của bạn</h2>${mine.map(r=>`<div class="ln"><span>${reqText(r)}</span><span class="tag ${ST[r.status][1]}">${ST[r.status][0]}</span></div>`).join('')}</section>`:''}`;
+  ${mine.length?`<section class="card"><h2>Đơn của bạn</h2>${mine.map(r=>`<div class="ln"><span>${reqText(r)}</span><span class="tag ${ST[r.status][1]}">${ST[r.status][0]}</span></div>`).join('')}</section>`:''}
+  ${kioskSlip()}${pinForm()}`;
 }
 function vDon(){
   const all=reqs();
@@ -391,7 +438,7 @@ async function sendReq(){
   }
   document.activeElement.blur();render(true);
 }
-const lock=()=>{token='';mgr=false;who=null;note='';tab='cc';openEdit={};sel=null;for(const k in S)S[k]={}};
+const lock=()=>{delete S.rank;pinNote='';pmonth='';token='';mgr=false;who=null;note='';tab='cc';openEdit={};sel=null;for(const k in S)S[k]={}};
 let down=false,pending=false;
 const typing=()=>{const a=document.activeElement;return a&&$('#view').contains(a)&&a.matches('input:not([type=checkbox])')};
 function render(force){
@@ -399,7 +446,7 @@ function render(force){
   if(!force&&(typing()||down)){pending=true;return}
   pending=false;
   const a=document.activeElement,id=a&&a.id;
-  const keep={};for(const x of document.querySelectorAll('[data-keep],#nname,#nloc,#kname,#kcoord,#krad'))keep[x.id]=x.value;
+  const keep={};for(const x of document.querySelectorAll('[data-keep],#nname,#nloc,#kname,#kcoord,#krad,#opin,#npin,#npin2'))keep[x.id]=x.value;
   const sx=$('.scroll')?.scrollLeft;
   const lk=locked(),wait=reqs().filter(r=>r.status==='cho').length;
   $('#nav').innerHTML=lk?'':[['cc','Chấm công'],['lich','Lịch ca'],['don','Đơn sửa công'+(wait?' ('+wait+')':'')],['bl','Doanh số & lương'],['nv','Nhân viên'],['cd','Cài đặt']].map(([k,l])=>`<button data-act="tab" data-v="${k}"${tab===k?' aria-current="page"':''}>${l}</button>`).join('')+'<button data-act="reload">Tải lại</button><button data-act="me">Trang của tôi</button><button data-act="lock">Khoá</button>';
@@ -443,6 +490,8 @@ document.addEventListener('click',ev=>{
   else if(act==='addseg')return editDay(e,date,day=>{if(day.segs.length<2)day.segs.push({ca:day.segs.length?2:1,in:'',out:''})});
   else if(act==='rmseg')return editDay(e,date,day=>{day.segs.splice(+i,1);day.segs.forEach((s,j)=>s.ca=j?2:1)});
   else if(act==='sel'){sel=e;render(true);$('#slip')?.scrollIntoView({block:'start'});return}
+  else if(act==='chot')return chot(false);
+  else if(act==='unchot')return chot(true);
   else if(act==='csv')return copyTable();
   else if(act==='unbind'){const x={...S.emps[e]};delete x.device;return save('emps',e,x)}
   else if(act==='ok'||act==='no')return decide(b.dataset.id,act==='ok');
@@ -459,6 +508,7 @@ document.addEventListener('change',ev=>{
   if(t.id==='rdate'){if(t.value){reqDate=t.value;$('#ridx').value='';t.blur()}return render(true)}
   if(t.id==='date'){if(t.value)date=t.value;return render()}
   if(t.id==='month'){if(t.value)month=t.value;return render()}
+  if(t.id==='pmonth'){pmonth=t.value;return render(true)}
   if(t.id==='week'){if(t.value)week=mon(t.value);return render(true)}
   if(!f)return;
   const num=()=>t.value===''?null:Number(t.value);
@@ -486,6 +536,7 @@ document.addEventListener('submit',ev=>{
   const id=ev.target.id;
   if(id==='login')return login();
   if(id==='req')return sendReq();
+  if(id==='pinf')return changePin();
   if(id==='addkho'){
     const name=$('#kname').value.trim(),ll=parseLL($('#kcoord').value),radius=Math.max(30,+$('#krad').value||100);
     if(!name)return;if(!ll)return say(BAD_LL);

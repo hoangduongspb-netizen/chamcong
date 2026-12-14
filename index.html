@@ -93,6 +93,13 @@ function calcMonth(att,adj,month,c){
   const errors=(adj&&adj.errors)||0,bonus=(adj&&adj.bonus)||0,fine=errors*c.fine;
   return{total,norm,ot,holm,wage,cong,hours,cc,dg,dl,errors,fine,bonus,open,days,month:wage+cc+dg+dl+bonus-fine};
 }
+const slipLines=(e,p)=>[
+  ['Tổng giờ làm',hm(p.total)],
+  [`Lương giờ (${hm(p.norm)} thường, ${hm(p.ot)} tăng ca${p.holm?', '+hm(p.holm)+' ngày lễ':''})`,vnd(p.wage)],
+  [`Chuyên cần (${p.cong} công)`,vnd(p.cc)],['Thưởng đủ giờ',vnd(p.dg)],['Hỗ trợ đi lại',vnd(p.dl)],['Phụ cấp thâm niên',vnd(p.pc)],
+  [`Lỗi vi phạm (${p.errors} lỗi)`,vnd(-p.fine)],['Thưởng khác',vnd(p.bonus)],
+  ['Thu nhập tháng này',vnd(p.month),'sum'],['Công nợ tháng trước',vnd(p.carry)],['Tổng phải trả',vnd(p.due),'sum'],
+  ['Đã trả / đã ứng',vnd(p.paid??p.due)],['Công nợ chuyển tháng sau',vnd(p.left),'sum']];
 /* đủ thâm niên khi tròn số năm tính đến ngày 1 của tháng lương */
 function seniority(start,month,years){
   if(!/^\d{4}-\d\d-\d\d$/.test(start||''))return false;
@@ -108,7 +115,8 @@ function payroll(emp,month,atts,adjs,c,depth=0){
   let carry=0;
   if(typeof adj.debt==='number')carry=adj.debt;
   else if(depth<120){const pm=prevMonth(month),pa=adjs[emp+'_'+pm];
-    if(pa&&typeof pa.paid==='number'){const p=payroll(emp,pm,atts,adjs,c,depth+1);carry=p.left}}
+    if(pa&&pa.slip&&typeof pa.slip.left==='number')carry=pa.slip.left;   /* tháng trước đã chốt: lấy số đã chốt */
+    else if(pa&&typeof pa.paid==='number'){const p=payroll(emp,pm,atts,adjs,c,depth+1);carry=p.left}}
   const due=r.month+carry,paid=typeof adj.paid==='number'?adj.paid:null;
   return{...r,carry,due,paid,left:paid===null?0:due-paid};
 }
@@ -221,6 +229,7 @@ function vBL(){
   const R=rows();
   let h=`<div class="bar"><label>Tháng <input type="month" id="month" value="${month}"></label><button data-act="csv">Xuất file CSV</button></div>`;
   if(!R.length)return h+emptyCard();
+  h+=chotBar(R);
   const fmt=(v,money)=>money?vnd(v):v.toLocaleString('vi-VN');
   h+=`<div class="scroll"><table><thead><tr><th>Nhân viên</th>${COLS.map(c=>`<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${R.map(({e,p})=>`<tr><td><button data-act="sel" data-e="${e.id}">${esc(e.name)}</button></td>${COLS.map(c=>`<td class="num">${fmt(c[1](p),c[2])}</td>`).join('')}</tr>`).join('')}</tbody>
   <tfoot><tr><td>Tổng kho</td>${COLS.map(c=>`<td class="num">${fmt(R.reduce((a,x)=>a+c[1](x.p),0),c[2])}</td>`).join('')}</tr></tfoot></table></div>`;
@@ -277,6 +286,43 @@ const dmy=d=>d.split('-').reverse().join('/');
 const segTxt=s=>s?`ca ${esc(s.ca)}: ${esc(s.in||'?')}–${esc(s.out||'…')}`:'';
 const ST={cho:['Chờ duyệt',''],duyet:['Đã duyệt','good'],tuchoi:['Từ chối','bad']};
 const reqText=r=>`Ngày ${esc(dmy(r.date))} · ${r.type==='add'?'thêm '+segTxt(r):r.type==='del'?'xoá '+segTxt(r.old):'sửa '+segTxt(r.old)+' thành '+segTxt(r)}<br><span class="mute">Lý do: ${esc(r.reason)}</span>`;
+let pmonth='',pinNote='',pinOk=false;
+const pinForm=()=>`<form class="card" id="pinf"><h2>Đổi mã PIN</h2><div class="bar"><label>PIN cũ <input id="opin" type="password" inputmode="numeric" autocomplete="off" required style="width:7em"></label><label>PIN mới <input id="npin" type="password" inputmode="numeric" autocomplete="off" required style="width:7em"></label><label>Nhập lại <input id="npin2" type="password" inputmode="numeric" autocomplete="off" required style="width:7em"></label></div><button>Đổi mã PIN</button>${pinNote?`<span class="${pinOk?'good':'bad'}">${esc(pinNote)}</span>`:''}<span class="mute">Mã 4 đến 8 chữ số, không dùng mã dễ đoán như 1111 hay 1234.</span></form>`;
+async function changePin(){
+  if(working)return;
+  const o=$('#opin').value,n=$('#npin').value.trim(),n2=$('#npin2').value.trim();
+  if(n!==n2){pinOk=false;pinNote='Hai lần nhập PIN mới không khớp.';return render(true)}
+  working=true;
+  try{apply(await api('pin',{oldPin:o,newPin:n}));pinOk=true;pinNote='Đã đổi mã PIN. Lần sau đăng nhập bằng mã mới.';for(const k of['opin','npin','npin2'])$('#'+k).value=''}
+  catch(e){working=false;if(e.message==='HET_PHIEN')return fault(e);pinOk=false;pinNote=e.message}
+  working=false;document.activeElement.blur();render(true);
+}
+/* phiếu lương đã chốt của chính nhân viên, xem lại được mọi tháng */
+function kioskSlip(){
+  const ms=Object.values(S.adj).filter(a=>a.emp===who&&a.slip).sort((a,b)=>b.month.localeCompare(a.month));
+  if(!ms.length)return '<section class="card"><h2>Phiếu lương</h2><span class="mute">Chưa có phiếu lương nào được chốt.</span></section>';
+  const a=ms.find(x=>x.month===pmonth)||ms[0];
+  return `<section class="card"><div class="top"><h2>Phiếu lương</h2><select id="pmonth" aria-label="Tháng">${ms.map(x=>`<option value="${esc(x.month)}"${x===a?' selected':''}>Tháng ${esc(x.month.slice(5))}/${esc(x.month.slice(0,4))}</option>`).join('')}</select></div>
+  <span class="mute">Chốt lúc ${esc(a.slip.at||'')}</span>
+  ${(a.slip.lines||[]).map(([k,v,cl])=>`<div class="ln ${cl==='sum'?'sum':''}"><span>${esc(k)}</span><span class="num">${esc(v)}</span></div>`).join('')}
+  <p class="mute">Có thắc mắc về phiếu lương, hãy hỏi trực tiếp quản lý.</p></section>`;
+}
+/* chốt / bỏ chốt phiếu lương cả tháng trong một lần gửi */
+async function chot(undo){
+  if(working)return;working=true;say(undo?'Đang bỏ chốt…':'Đang chốt phiếu lương…');
+  const slips={},d=new Date(),at=pad(d.getHours())+':'+pad(d.getMinutes())+' '+dmy(ymd(d));
+  for(const{e,p}of rows())slips[e.id]=undo?null:{at,lines:slipLines(e,p),left:p.left};
+  try{await queue;apply(await api('chot',{month,slips}));say(undo?'Đã bỏ chốt, nhân viên không còn thấy phiếu tháng này.':'Đã chốt và gửi phiếu lương cho '+Object.keys(slips).length+' người.')}
+  catch(e){working=false;return fault(e)}
+  working=false;render(true);
+}
+/* thanh trạng thái chốt trên bảng lương */
+function chotBar(R){
+  const fz=R.filter(x=>(S.adj[x.e.id+'_'+month]||{}).slip);
+  if(!fz.length)return `<div class="bar"><button class="pri" data-act="chot">Chốt & gửi phiếu lương tháng ${month.slice(5)}/${month.slice(0,4)}</button><span class="mute">Sau khi chốt, nhân viên xem được phiếu của mình và con số được giữ nguyên.</span></div>`;
+  const stale=fz.length<R.length||fz.some(x=>JSON.stringify(S.adj[x.e.id+'_'+month].slip.lines)!==JSON.stringify(slipLines(x.e,x.p)));
+  return `<div class="bar"><span class="tag good">Đã chốt ${fz.length}/${R.length} phiếu lúc ${esc(S.adj[fz[0].e.id+'_'+month].slip.at)}</span>${stale?'<span class="bad">Số liệu đã thay đổi sau khi chốt</span>':''}<button${stale?' class="pri"':''} data-act="chot">Chốt lại</button><button class="del" data-act="unchot">Bỏ chốt</button></div>`;
+}
 function vKiosk(){
   const e=S.emps[who];
   if(!e||e.active===false){
@@ -297,7 +343,8 @@ function vKiosk(){
   <label>Lượt <select id="ridx" data-keep><option value="">Thêm lượt còn thiếu</option>${segs.map((s,i)=>`<option value="${i}">Sửa ${segTxt(s)}</option>`).join('')}</select></label></div>
   <div class="bar"><label>Ca <select id="rca" data-keep><option value="1">Ca 1</option><option value="2">Ca 2</option></select></label><label>Vào đúng <input type="time" id="rin" data-keep></label><label>Ra đúng <input type="time" id="rout" data-keep></label><label><input type="checkbox" id="rdel"> Xoá lượt đã chọn</label></div>
   <input id="rwhy" data-keep placeholder="Lý do" maxlength="200" required><button class="pri">Gửi quản lý duyệt</button></form>
-  ${mine.length?`<section class="card"><h2>Đơn của bạn</h2>${mine.map(r=>`<div class="ln"><span>${reqText(r)}</span><span class="tag ${ST[r.status][1]}">${ST[r.status][0]}</span></div>`).join('')}</section>`:''}`;
+  ${mine.length?`<section class="card"><h2>Đơn của bạn</h2>${mine.map(r=>`<div class="ln"><span>${reqText(r)}</span><span class="tag ${ST[r.status][1]}">${ST[r.status][0]}</span></div>`).join('')}</section>`:''}
+  ${kioskSlip()}${pinForm()}`;
 }
 function vDon(){
   const all=reqs();
@@ -338,7 +385,7 @@ async function sendReq(){
   }
   document.activeElement.blur();render(true);
 }
-const lock=()=>{token='';mgr=false;who=null;note='';tab='cc';openEdit={};sel=null;S.att={};S.adj={};S.req={};S.cfg={};S.emps={}};
+const lock=()=>{pinNote='';pmonth='';token='';mgr=false;who=null;note='';tab='cc';openEdit={};sel=null;S.att={};S.adj={};S.req={};S.cfg={};S.emps={}};
 let down=false,pending=false;
 const typing=()=>{const a=document.activeElement;return a&&$('#view').contains(a)&&a.matches('input:not([type=checkbox])')};
 function render(force){
@@ -346,7 +393,7 @@ function render(force){
   if(!force&&(typing()||down)){pending=true;return}
   pending=false;
   const a=document.activeElement,id=a&&a.id;
-  const keep={};for(const x of document.querySelectorAll('[data-keep],#nname,#ncode,#nstart,#nh,#kname,#kcoord,#krad'))keep[x.id]=x.value;
+  const keep={};for(const x of document.querySelectorAll('[data-keep],#nname,#ncode,#nstart,#nh,#kname,#kcoord,#krad,#opin,#npin,#npin2'))keep[x.id]=x.value;
   const sx=$('.scroll')?.scrollLeft;
   const lk=locked(),wait=reqs().filter(r=>r.status==='cho').length;
   $('#nav').innerHTML=lk?'':[['cc','Chấm công'],['don','Đơn sửa công'+(wait?' ('+wait+')':'')],['bl','Bảng lương'],['nv','Nhân viên'],['cd','Cài đặt']].map(([k,l])=>`<button data-act="tab" data-v="${k}"${tab===k?' aria-current="page"':''}>${l}</button>`).join('')+(mgr?'<button data-act="reload">Tải lại</button><button data-act="me">Trang của tôi</button><button data-act="lock">Khoá</button>':'');
@@ -389,6 +436,8 @@ document.addEventListener('click',ev=>{
   else if(act==='addseg')return editDay(e,date,day=>day.segs.push({ca:day.segs.length?2:1,in:'',out:''}));
   else if(act==='rmseg')return editDay(e,date,day=>day.segs.splice(+i,1));
   else if(act==='sel'){sel=e;render(true);$('#slip')?.scrollIntoView({block:'start'});return}
+  else if(act==='chot')return chot(false);
+  else if(act==='unchot')return chot(true);
   else if(act==='csv')return exportCSV();
   else if(act==='toggle')return save('emps',e,{...S.emps[e],active:S.emps[e].active===false});
   else if(act==='rmemp'){
@@ -403,6 +452,7 @@ document.addEventListener('change',ev=>{
   if(t.id==='rdate'){if(t.value){reqDate=t.value;$('#ridx').value='';t.blur()}return render(true)}
   if(t.id==='date'){if(t.value){date=t.value}return render()}
   if(t.id==='month'){if(t.value){month=t.value}return render()}
+  if(t.id==='pmonth'){pmonth=t.value;return render(true)}
   if(!f)return;
   if(f==='in'||f==='out'||f==='ca')editDay(e,date,day=>{if(day.segs[+i])day.segs[+i][f]=f==='ca'?+t.value:t.value});
   else if(f==='hol')editDay(e,date,day=>day.holiday=t.checked);
@@ -425,6 +475,7 @@ document.addEventListener('submit',ev=>{
   ev.preventDefault();
   if(ev.target.id==='login')return login();
   if(ev.target.id==='req')return sendReq();
+  if(ev.target.id==='pinf')return changePin();
   if(ev.target.id==='addkho'){
     const name=$('#kname').value.trim(),ll=parseLL($('#kcoord').value),radius=Math.max(30,+$('#krad').value||100);
     if(!name)return;if(!ll)return say(BAD_LL);
