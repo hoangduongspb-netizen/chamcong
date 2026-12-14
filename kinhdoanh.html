@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Nhóm Kinh Doanh</title>
+<link rel="icon" href="kd-icon.png"><link rel="apple-touch-icon" href="kd-icon.png"><link rel="manifest" href="kd.webmanifest"><meta name="apple-mobile-web-app-title" content="Kinh Doanh"><meta name="theme-color" content="#e8553e">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;700&family=IBM+Plex+Mono:wght@400;600&display=swap">
 <style>
 :root{--bg:#eef1f2;--card:#fff;--ink:#17252d;--mute:#5d6e78;--line:#d3dcdf;--acc:#e8553e;--accink:#fff;--work:#1f6f8b;--plan:#cfe3ea;--good:#1c7a4a;--bad:#b3362b;
@@ -241,7 +242,7 @@ function vCC(){
 /* ===== đọc lịch ca từ file Excel quản lý đã sắp xếp ===== */
 let lpend=null;
 const loadXLSX=()=>window.XLSX?Promise.resolve():new Promise((ok,no)=>{const x=document.createElement('script');x.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';x.onload=ok;x.onerror=()=>no(new Error('Không tải được bộ đọc Excel. Kiểm tra mạng rồi thử lại.'));document.head.appendChild(x)});
-const norm=v=>String(v??'').normalize('NFC').toLowerCase().replace(/\s+/g,' ').trim();
+const norm=v=>String(v??'').normalize('NFC').toLowerCase().replace(/[\u00a0\u200b-\u200d\ufeff.]/g,' ').replace(/\s+/g,' ').trim();
 const nameKey=v=>norm(v).split(' ').sort().join(' ');          /* "Hồ Trang" khớp "Trang Hồ" */
 const CODE={CS:'S',S:'S','SÁNG':'S',CC:'C',C:'C','CHIỀU':'C',CT:'T',T:'T','TỐI':'T',CHC:'HC',HC:'HC','HÀNH CHÍNH':'HC'};
 function cellDate(v){
@@ -256,20 +257,22 @@ function toCode(v){
   for(const x of parts){if(CODE[x])set.add(CODE[x]);else bad.push(x)}
   return{code:set.has('HC')?'HC':['S','C','T'].filter(k=>set.has(k)).join('+'),bad};
 }
-async function readLich(file){
-  await loadXLSX();
-  const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
-  const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:''});
+/* đọc một sheet: tìm hàng ngày, tự dò cột họ tên (cột khớp nhiều tên nhất) */
+function parseSheet(rows,byKey){
   let hr=-1,cols={};
-  for(let r=0;r<Math.min(rows.length,15)&&hr<0;r++){const m={};rows[r].forEach((v,c)=>{const d=cellDate(v);if(d)m[c]=d});if(Object.keys(m).length)[hr,cols]=[r,m]}
+  for(let r=0;r<Math.min(rows.length,20)&&hr<0;r++){const m={};rows[r].forEach((v,c)=>{const d=cellDate(v);if(d)m[c]=d});if(Object.keys(m).length)[hr,cols]=[r,m]}
   /* không có ngày thì dùng hàng "Thứ 2 … CN" và tuần đang mở */
-  for(let r=0;r<Math.min(rows.length,15)&&hr<0;r++){const m={};rows[r].forEach((v,c)=>{const i=dowOf(v);if(i!==null)m[c]=shift(week,i)});if(Object.keys(m).length>=3)[hr,cols]=[r,m]}
-  if(hr<0)throw new Error('Không tìm thấy hàng ngày (dd/mm/yyyy) hoặc hàng Thứ 2 … CN trong file.');
-  let nc=0;for(let r=0;r<=hr;r++){const c=rows[r].findIndex(v=>/họ|tên/.test(norm(v)));if(c>=0){nc=c;break}}
-  const byKey={};for(const e of emps())byKey[nameKey(e.name)]=e.id;
-  const docs={},miss=[],bad=new Set();let n=0,cells=0;
-  for(let r=hr+1;r<rows.length;r++){
+  for(let r=0;r<Math.min(rows.length,20)&&hr<0;r++){const m={};rows[r].forEach((v,c)=>{const i=dowOf(v);if(i!==null)m[c]=shift(week,i)});if(Object.keys(m).length>=3)[hr,cols]=[r,m]}
+  if(hr<0)return null;
+  const width=Math.max(...rows.map(r=>r.length),0);let nc=-1,best=-1,textCol=-1,textBest=0;
+  for(let c=0;c<width;c++){if(c in cols)continue;let hit=0,txt=0;
+    for(let r=hr+1;r<rows.length;r++){const v=rows[r][c];if(typeof v==='string'&&v.trim()){txt++;if(byKey[nameKey(v)])hit++}}
+    if(hit>best){best=hit;nc=c}if(txt>textBest){textBest=txt;textCol=c}}
+  if(best<=0)nc=textCol;
+  const docs={},miss=[],bad=new Set(),sample=[];let n=0,cells=0;
+  for(let r=hr+1;r<rows.length&&nc>=0;r++){
     const name=String(rows[r][nc]??'').trim();if(!name)continue;
+    if(sample.length<6)sample.push(name);
     const id=byKey[nameKey(name)];if(!id){miss.push(name);continue}
     n++;
     for(const[c,d]of Object.entries(cols)){
@@ -278,8 +281,20 @@ async function readLich(file){
       if(code){doc.days[wd(d)]=code;cells++}else delete doc.days[wd(d)];
     }
   }
-  if(!n)throw new Error('Không khớp được tên nhân viên nào trong file với danh sách trong app.');
-  return{docs,n,cells,miss,bad:[...bad],weeks:[...new Set(Object.values(cols).map(mon))].sort(),days:Object.keys(cols).length,file:file.name};
+  return{docs,n,cells,miss,sample,bad:[...bad],weeks:[...new Set(Object.values(cols).map(mon))].sort(),days:Object.keys(cols).length};
+}
+async function readLich(file){
+  await loadXLSX();
+  const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
+  const byKey={};for(const e of emps(true))byKey[nameKey(e.name)]=e.id;
+  let best=null;
+  for(const sn of wb.SheetNames){
+    const r=parseSheet(XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:''}),byKey);
+    if(r&&(!best||r.n>best.n))best={...r,sheet:sn};
+  }
+  if(!best)throw new Error('Không tìm thấy hàng ngày (dd/mm/yyyy) hoặc hàng Thứ 2 … CN trong file.');
+  if(!best.n)throw new Error('Không khớp được tên nào với danh sách trong app. Tên đọc được trong file: '+(best.sample.join(', ')||'(trống)')+'.');
+  return{...best,file:file.name+(wb.SheetNames.length>1?' · sheet '+best.sheet:'')};
 }
 async function applyLich(){
   if(working||!lpend)return;working=true;say('Đang cập nhật lịch…');
