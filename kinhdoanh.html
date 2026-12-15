@@ -219,7 +219,7 @@ const segTxt=s=>s?`${s.ca==2?'làm thêm':'lượt chính'}: ${esc(s.in||'?')}�
 const emptyCard=()=>`<div class="card empty"><h2>Chưa có nhân viên</h2><p class="mute">Thêm nhân viên ở tab Nhân viên để bắt đầu.</p><div class="bar" style="justify-content:center"><button class="pri" data-act="tab" data-v="nv">Thêm nhân viên</button></div></div>`;
 
 /* ===== quản lý: nhắc nhở (máy chủ tự tạo mỗi 15 phút) ===== */
-const KIND={vang:['Có ca, chưa chấm vào','bad'],quenra:['Quên chấm ra','bad']};
+const KIND={vang:['Có ca, chưa chấm vào','bad'],quenra:['Quên chấm ra','bad'],maymoi:['Đăng nhập máy mới','']};
 const tbList=()=>Object.entries(S.tb||{}).map(([id,x])=>({id,...x})).sort((a,b)=>b.at.localeCompare(a.at));
 function vNN(){
   const all=tbList().slice(0,100),n=all.filter(x=>!x.seen).length;
@@ -392,7 +392,7 @@ function vNV(){
   <select id="loc-${e.id}" data-f="loc" data-e="${e.id}" aria-label="Nơi làm"><option value="home"${e.loc!=='store'?' selected':''}>Tại nhà</option><option value="store"${e.loc==='store'?' selected':''}>Cửa hàng</option></select>${e.manager?'<span class="tag good">Quản lý</span>':''}${e.active===false?'<span class="tag mute">Đã nghỉ</span>':''}</div>
   <div class="bar"><label>Email nhận nhắc nhở <input type="email" id="email-${e.id}" data-f="email" data-e="${e.id}" value="${esc(e.email||'')}" placeholder="không bắt buộc" style="width:16em"></label></div>
   <div class="bar">${e.loc==='store'?money('base',e,'Lương cơ bản'):'<span class="mute">Lương theo giờ</span>'}${money('pc',e,'Phụ cấp')}${money('dl',e,'Đi lại')}</div>
-  <div class="bar">${e.device?`<button data-act="unbind" data-e="${e.id}">Đổi máy</button>`:''}<button data-act="toggle" data-e="${e.id}">${e.active===false?'Làm lại':'Cho nghỉ việc'}</button><button class="del" data-act="rmemp" data-e="${e.id}">${armed===e.id?'Bấm lần nữa để xoá hết':'Xoá'}</button></div></section>`).join('');
+  <div class="bar">${(e.devices||[]).length||e.device?`<span class="mute">${(e.devices||[e.device]).length} máy</span><button data-act="unbind" data-e="${e.id}">Gỡ máy</button>`:''}<button data-act="toggle" data-e="${e.id}">${e.active===false?'Làm lại':'Cho nghỉ việc'}</button><button class="del" data-act="rmemp" data-e="${e.id}">${armed===e.id?'Bấm lần nữa để xoá hết':'Xoá'}</button></div></section>`).join('');
 }
 
 /* ===== quản lý: cài đặt ===== */
@@ -607,7 +607,7 @@ document.addEventListener('click',ev=>{
   else if(act==='chot')return chot(false);
   else if(act==='unchot')return chot(true);
   else if(act==='csv')return copyTable();
-  else if(act==='unbind'){const x={...S.emps[e]};delete x.device;return save('emps',e,x)}
+  else if(act==='unbind'){const x={...S.emps[e]};delete x.device;delete x.devices;say('Đã gỡ các máy của '+(x.name||'')+'. Lần đăng nhập tới sẽ gắn máy mới.');return save('emps',e,x)}
   else if(act==='ok'||act==='no')return decide(b.dataset.id,act==='ok');
   else if(act==='tbseen'){const x=S.tb[b.dataset.id];if(x)return save('tb',b.dataset.id,{...x,seen:true})}
   else if(act==='seenall'){for(const[id,x]of Object.entries(S.tb))if(!x.seen)save('tb',id,{...x,seen:true});return}

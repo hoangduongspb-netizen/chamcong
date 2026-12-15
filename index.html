@@ -257,7 +257,7 @@ function vBL(){
 function vNV(){
   return `<form class="bar card" id="add" style="flex-direction:row"><input id="nname" placeholder="Họ và tên" required><input id="ncode" placeholder="Mã / vị trí (không bắt buộc)"><label>Ngày vào làm <input type="date" id="nstart"></label><button class="pri">Thêm nhân viên</button></form>`+
   emps(true).map(e=>`<section class="card"><div class="top"><div class="bar"><input id="name-${e.id}" data-f="name" data-e="${e.id}" value="${esc(e.name)}" aria-label="Họ tên"><input id="code-${e.id}" data-f="code" data-e="${e.id}" value="${esc(e.code||'')}" aria-label="Mã"><label>PIN <input id="pin-${e.id}" data-f="pin" data-e="${e.id}" value="${esc(e.pin||'')}" inputmode="numeric" style="width:7em"></label>${e.manager?'<span class="tag good">Quản lý</span>':''}<label>Vào làm <input type="date" id="start-${e.id}" data-f="start" data-e="${e.id}" value="${esc(e.start||'')}"></label></div>
-  <div class="bar">${e.active===false?'<span class="tag mute">Đã nghỉ</span>':''}${e.device?`<button data-act="unbind" data-e="${e.id}">Đổi máy</button>`:''}<button data-act="toggle" data-e="${e.id}">${e.active===false?'Làm lại':'Cho nghỉ việc'}</button><button class="del" data-act="rmemp" data-e="${e.id}">${armed===e.id?'Bấm lần nữa để xoá hết':'Xoá'}</button></div></div></section>`).join('');
+  <div class="bar">${e.active===false?'<span class="tag mute">Đã nghỉ</span>':''}${(e.devices||[]).length||e.device?`<span class="mute">${(e.devices||[e.device]).length} máy</span><button data-act="unbind" data-e="${e.id}">Gỡ máy</button>`:''}<button data-act="toggle" data-e="${e.id}">${e.active===false?'Làm lại':'Cho nghỉ việc'}</button><button class="del" data-act="rmemp" data-e="${e.id}">${armed===e.id?'Bấm lần nữa để xoá hết':'Xoá'}</button></div></div></section>`).join('');
 }
 /* danh sách kho chấm công; dữ liệu cũ chỉ có một kho (cfg.kho) vẫn đọc được */
 const khos=c=>c.khos||(c.kho?[{name:'Kho',...c.kho}]:[]);
@@ -421,7 +421,7 @@ document.addEventListener('click',ev=>{
   if(locked()&&!['logout','mgr'].includes(act))return;
   if(act==='here'){say('Đang lấy vị trí…');where().then(g=>{const k=$('#kcoord');if(k)k.value=g.lat.toFixed(6)+', '+g.lng.toFixed(6);say('Đã lấy vị trí (sai số GPS '+Math.round(g.acc)+'m). Đặt tên kho rồi bấm Thêm kho.')}).catch(fault);return}
   if(act==='rmkho'){const c=cfg();return save('cfg','main',setKhos(c,khos(c).filter((_,j)=>j!==+i)))}
-  if(act==='unbind'){const x={...S.emps[e]};delete x.device;return save('emps',e,x)}
+  if(act==='unbind'){const x={...S.emps[e]};delete x.device;delete x.devices;say('Đã gỡ các máy của '+(x.name||'')+'. Lần đăng nhập tới sẽ gắn máy mới.');return save('emps',e,x)}
   if(act==='ok'||act==='no')return decide(b.dataset.id,act==='ok');
   if(act==='logout'){lock();return reload()}
   else if(act==='mgr'){reload();if(S.emps[who]?.manager){mgr=true;note='';tab='cc'}}
