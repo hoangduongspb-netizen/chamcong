@@ -96,13 +96,15 @@ function hoaHong(ds,c){
 function hhText(ds,c){
   const t=ds/1e6,T=c.tiers;
   if(t<=0)return 'chưa có doanh số';
-  if(t<c.kpi)return 'dưới KPI · '+c.r0+'%';
+  if(t<c.kpi)return 'dưới '+c.kpi+'tr · '+c.r0+'%';
   for(let i=0;i<T.length;i++)if(t<T[i].to)return 'mốc '+(i+1)+' · '+T[i].pct+'%';
   return 'mốc 4 · lũy tiến '+c.m4b.map(x=>x.pct+'%').join(' / ');
 }
 const GIO_TAY_DEN='2026-12';   /* chỉ tháng 11 và 12/2026 nhập tổng giờ tay; từ 01/2027 tính theo giờ chấm trên app */
 const toTr=v=>{v=+v||0;return v>=100000?v/1e6:v};       /* gõ 500 hay 500000000 đều hiểu là 500 triệu */
 const dsOf=(id,m)=>toTr((S.adj[id+'_'+m]||{}).ds)*1e6;
+/* đạt KPI: doanh số thành công từ 150tr, hoặc quản lý tick "đạt KPI theo doanh thu chốt" (kho thiếu hàng) */
+const kpiOf=(id,m,c)=>{const a=S.adj[id+'_'+m]||{};return dsOf(id,m)>=c.kpi*1e6||!!a.kpiOk||(a.dt!=null&&toTr(a.dt)>=c.kpi)};
 function topRank(id,m){
   if(S.rank)return S.rank[m]??-1;            /* nhân viên: máy chủ chỉ gửi thứ hạng của chính mình */
   const list=Object.keys(S.emps).filter(k=>dsOf(k,m)>0).sort((a,b)=>dsOf(b,m)-dsOf(a,m));
@@ -114,7 +116,7 @@ const prevMonth=m=>{let[y,n]=m.split('-').map(Number);n--;if(!n){n=12;y--}return
 function payroll(id,month,c,depth=0){
   const e=S.emps[id]||{},k=id+'_'+month,a=S.adj[k]||{};
   const m=calcMonth(S.att[k],month),manual=typeof a.gio==='number',H=manual?a.gio:m.total/60;   /* tổng giờ nhập tay (nếu có) thay cho giờ chấm công */
-  const ds=dsOf(id,month),kpi=ds>=c.kpi*1e6,rate=kpi?c.rateHi:c.rateLo;
+  const ds=dsOf(id,month),kpi=kpiOf(id,month,c),kpiChot=kpi&&ds<c.kpi*1e6,rate=kpi?c.rateHi:c.rateLo;   /* thưởng % luôn theo doanh số thành công */
   const std=daysIn(month)>=31?c.std31:c.std30,base=+e.base||0;
   let cb,over=0;
   if(e.loc!=='store')cb=H*rate;
@@ -129,7 +131,7 @@ function payroll(id,month,c,depth=0){
   if(typeof a.debt==='number')carry=a.debt;
   else if(depth<120){const pa=S.adj[id+'_'+prevMonth(month)];if(pa&&pa.slip&&typeof pa.slip.left==='number')carry=pa.slip.left;else if(pa&&typeof pa.paid==='number')carry=payroll(id,prevMonth(month),c,depth+1).left}
   const due=income+carry-ung,paid=typeof a.paid==='number'?a.paid:null;
-  return{...m,H,manual,ds,kpi,rate,std,base,over,cb,hh,rk,top,pc,dl,errors,fine,bonus,ung,income,carry,due,paid,left:paid===null?0:due-paid};
+  return{...m,H,manual,ds,kpiChot,kpi,rate,std,base,over,cb,hh,rk,top,pc,dl,errors,fine,bonus,ung,income,carry,due,paid,left:paid===null?0:due-paid};
 }
 
 const $=s=>document.querySelector(s);
@@ -419,7 +421,7 @@ function vBL(){
   let h=`<div class="bar"><label>Tháng <input type="month" id="month" value="${month}"></label><button data-act="csv">Chép bảng lương (dán vào Excel)</button><span class="mute">Tháng ${daysIn(month)} ngày · chuẩn cửa hàng ${daysIn(month)>=31?c.std31:c.std30}h · KPI ${c.kpi}tr</span></div>`;
   if(!R.length)return h+emptyCard();
   h+=chotBar(R);
-  h+=`<section class="card"><h2>Nhập doanh số và tổng giờ tháng ${month.slice(5)}/${month.slice(0,4)}</h2><span class="mute">Doanh số (đơn giao thành công): gõ theo triệu (500) hoặc đủ số tiền (500000000). ${month>GIO_TAY_DEN?'':'Tổng giờ (chỉ tháng 11 và 12/2026): gõ số thì lương tính theo số đó; để trống thì lấy theo giờ chấm trên app.'}</span><div class="slip">${R.map(({e,p})=>`<div class="ln"><span>${esc(e.name)} ${p.rk>=0&&p.rk<3?`<span class="tag good">TOP ${p.rk+1}</span>`:''}<br><span class="mute">${p.ds?vnd(p.ds)+' · ':''}${hhText(p.ds,c)} · thưởng ${vnd(p.hh)}</span></span><input type="number" step="any" min="0" inputmode="decimal" id="ds-${e.id}" data-f="adj" data-k="ds" data-e="${e.id}" value="${(S.adj[e.id+'_'+month]||{}).ds!=null?toTr(S.adj[e.id+'_'+month].ds):''}" placeholder="doanh số (tr)" aria-label="Doanh số ${esc(e.name)}"></div>
+  h+=`<section class="card"><h2>Nhập doanh số và tổng giờ tháng ${month.slice(5)}/${month.slice(0,4)}</h2><span class="mute">Doanh số giao thành công: gõ theo triệu (500) hoặc đủ số tiền (500000000). Ai dưới ${c.kpi}tr vì kho thiếu hàng mà doanh thu chốt vẫn đạt thì tick "Đạt KPI theo doanh thu chốt" để được ${vnd(c.rateHi)}/giờ. ${month>GIO_TAY_DEN?'':'Tổng giờ (chỉ tháng 11 và 12/2026): gõ số thì lương tính theo số đó; để trống thì lấy theo giờ chấm trên app.'}</span><div class="slip">${R.map(({e,p})=>`<div class="ln"><span>${esc(e.name)} ${p.rk>=0&&p.rk<3?`<span class="tag good">TOP ${p.rk+1}</span>`:''}<br><span class="mute">${p.ds>=c.kpi*1e6?'':p.kpi?'<span class="good">Đạt KPI (theo doanh thu chốt)</span> · ':'<span class="bad">Chưa đạt KPI</span> · '}${p.ds?vnd(p.ds)+' · ':''}${hhText(p.ds,c)} · thưởng ${vnd(p.hh)}</span>${p.ds<c.kpi*1e6&&p.ds>0?`<br><label class="mute"><input type="checkbox" id="kpi-${e.id}" data-f="kpiok" data-e="${e.id}"${p.kpiChot?' checked':''}> Đạt KPI theo doanh thu chốt</label>`:''}</span><input type="number" step="any" min="0" inputmode="decimal" id="ds-${e.id}" data-f="adj" data-k="ds" data-e="${e.id}" value="${(S.adj[e.id+'_'+month]||{}).ds!=null?toTr(S.adj[e.id+'_'+month].ds):''}" placeholder="doanh số (tr)" aria-label="Doanh số ${esc(e.name)}"></div>
   ${month>GIO_TAY_DEN&&!p.manual?'':`<div class="ln"><span class="mute">Tổng giờ ${esc(e.name)}${p.manual?' (nhập tay)':''}</span><input type="number" step="any" min="0" inputmode="decimal" id="gio-${e.id}" data-f="adj" data-k="gio" data-e="${e.id}" value="${p.manual?p.H:''}" placeholder="chấm công: ${+(calcMonth(S.att[e.id+'_'+month],month).total/60).toFixed(2)}" aria-label="Tổng giờ ${esc(e.name)}"></div>`}`).join('')}</div></section>`;
   const fmt=(v,money)=>money?vnd(v):v.toLocaleString('vi-VN');
   h+=`<div class="scroll"><table><thead><tr><th>Nhân viên</th>${COLS.map(x=>`<th>${x[0]}</th>`).join('')}</tr></thead><tbody>${R.map(({e,p})=>`<tr><td><button data-act="sel" data-e="${e.id}">${esc(e.name)}</button></td>${COLS.map(x=>`<td class="num">${fmt(x[1](p),x[2])}</td>`).join('')}</tr>`).join('')}</tbody>
@@ -431,7 +433,7 @@ function vBL(){
   const inp=(k,v,ph)=>`<input type="number" step="1000" inputmode="numeric" id="adj-${k}" data-f="adj" data-k="${k}" data-e="${e.id}" value="${v??''}" placeholder="${ph}">`;
   const cbTxt=cbText(e,p);
   h+=`<section class="card" id="slip"><h2>Phiếu lương ${esc(e.name)} · tháng ${month.slice(5)}/${month.slice(0,4)}</h2>
-  <span>${LOC[e.loc]||''} · Doanh số <b class="num">${vnd(p.ds)}</b> · ${p.kpi?`<span class="good">Đạt KPI ${c.kpi}tr, ${vnd(c.rateHi)}/giờ</span>`:`<span class="bad">Chưa đạt KPI ${c.kpi}tr, ${vnd(c.rateLo)}/giờ</span>`}</span>
+  <span>${LOC[e.loc]||''} · Doanh số <b class="num">${vnd(p.ds)}</b>${p.kpiChot?' (đạt KPI theo doanh thu chốt)':''} · ${p.kpi?`<span class="good">Đạt KPI ${c.kpi}tr, ${vnd(c.rateHi)}/giờ</span>`:`<span class="bad">Chưa đạt KPI ${c.kpi}tr, ${vnd(c.rateLo)}/giờ</span>`}</span>
   ${p.open?`<span class="bad">${p.open} ngày thiếu giờ ra, chưa được tính lượt đó.</span>`:''}<div class="slip"><div>
   ${L(`Lương cơ bản (${cbTxt})`,vnd(p.cb))}
   ${L(`Thưởng % doanh số (${hhText(p.ds,c)})`,vnd(p.hh))}
@@ -454,7 +456,7 @@ const cbText=(e,p)=>e.loc==='store'
   ?(p.H>=p.std?`đủ ${p.std}h: ${vnd(p.base)} + ${hm(p.over*60)} vượt × ${vnd(p.rate)}`:`${hm(p.H*60)} / ${p.std}h × ${vnd(p.base)}`)
   :`${hm(p.H*60)} × ${vnd(p.rate)}/giờ`;
 const slipLines=(e,p)=>{const c=cfg();return[
-  [`Doanh số (${p.kpi?'đạt':'chưa đạt'} KPI ${c.kpi}tr)`,vnd(p.ds)],['Tổng giờ làm',hm(p.H*60)],
+  [`Doanh số giao thành công (${p.kpi?'đạt':'chưa đạt'} KPI ${c.kpi}tr${p.kpiChot?' theo doanh thu chốt':''})`,vnd(p.ds)],['Tổng giờ làm',hm(p.H*60)],
   [`Lương cơ bản (${cbText(e,p)})`,vnd(p.cb)],[`Thưởng % doanh số (${hhText(p.ds,c)})`,vnd(p.hh)],[`Thưởng TOP${p.rk>=0&&p.rk<3?' '+(p.rk+1):''}`,vnd(p.top)],
   ['Phụ cấp',vnd(p.pc)],['Đi lại',vnd(p.dl)],['Thưởng khác',vnd(p.bonus)],[`Lỗi vi phạm (${p.errors} lỗi)`,vnd(-p.fine)],
   ['Thu nhập tháng này',vnd(p.income),'sum'],['Công nợ tháng trước',vnd(p.carry)],['Tạm ứng',vnd(-p.ung)],['Thực lĩnh',vnd(p.due),'sum'],
@@ -714,7 +716,8 @@ document.addEventListener('change',ev=>{
   if(f==='in'||f==='out')editDay(e,date,day=>{if(day.segs[+i])day.segs[+i][f]=t.value});
   else if(f==='lich')setPlan(e,+i,t.value);
   else if(f==='plan')setPlanDate(e,date,t.value);
-  else if(f==='adj'){let v=num();if(v!==null&&k==='errors')v=Math.max(0,Math.round(v));if(v!==null&&k==='ds')v=Math.max(0,toTr(v));if(v!==null&&k==='gio')v=Math.max(0,Math.round(v*1000)/1000);editAdj(e,k,v)}
+  else if(f==='kpiok'){editAdj(e,'kpiOk',t.checked?true:null)}
+  else if(f==='adj'){let v=num();if(v!==null&&k==='errors')v=Math.max(0,Math.round(v));if(v!==null&&(k==='ds'||k==='dt'))v=Math.max(0,toTr(v));if(v!==null&&k==='gio')v=Math.max(0,Math.round(v*1000)/1000);editAdj(e,k,v)}
   else if(f==='name'){if(t.value.trim())save('emps',e,{...S.emps[e],name:t.value.trim()})}
   else if(f==='pin'){const x=t.value.trim();if(!/^\d{4,8}$/.test(x))return say('PIN gồm 4 đến 8 chữ số.');say('');save('emps',e,{...S.emps[e],pin:x})}
   else if(f==='loc')save('emps',e,{...S.emps[e],loc:t.value});
