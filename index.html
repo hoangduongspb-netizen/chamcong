@@ -136,7 +136,8 @@ const S={emps:{},att:{},adj:{},cfg:{},req:{},dk:{}};
 const CA_KHO={S:['Sáng','07:00','12:00'],C:['Chiều','12:00','18:00'],T:['Tối','18:00','23:00']};
 const DOW=['T2','T3','T4','T5','T6','T7','CN'],wd=d=>(new Date(d+'T12:00').getDay()+6)%7;
 const dkOf=(id,d)=>((S.dk[id+'_'+d.slice(0,7)]||{}).days||{})[String(+d.slice(8))]||'';
-const dkTxt=code=>code?code.split('+').map(k=>CA_KHO[k]?CA_KHO[k][0]+' '+CA_KHO[k][1].slice(0,2)+'–'+CA_KHO[k][2].slice(0,2)+'h':k).join(' + '):'';
+const dkLy=(id,d)=>((S.dk[id+'_'+d.slice(0,7)]||{}).ly||{})[String(+d.slice(8))]||'';
+const dkTxt=code=>code==='N'?'Nghỉ':code?code.split('+').map(k=>CA_KHO[k]?CA_KHO[k][0]+' '+CA_KHO[k][1].slice(0,2)+'–'+CA_KHO[k][2].slice(0,2)+'h':k).join(' + '):'';
 let db=null,dl=null,ready=false,tab='cc',date=ymd(new Date()),month=date.slice(0,7),sel=null,openEdit={},armed=null;
 const cfg=()=>({...DEF,...(S.cfg.main||{})});
 const emps=(all)=>Object.entries(S.emps).map(([id,e])=>({id,...e})).filter(e=>all||e.active!==false).sort((a,b)=>a.name.localeCompare(b.name,'vi'));
@@ -215,7 +216,7 @@ function vCC(){
       else if(day.segs.length<2)btn+=`<button class="${day.segs.length?'':'pri'}" data-act="in" data-e="${e.id}">Vào ca ${day.segs.length+1}</button>`;
     }else if(op)btn=`<span class="tag bad">Thiếu giờ ra</span>`;
     const ed=openEdit[e.id];
-    h+=`<section class="card"><div class="top"><div><span class="name">${esc(e.name)}</span> <span class="mute">${esc(e.code||'')}</span> <span class="mute">· Đăng ký: ${dkOf(e.id,date)?esc(dkTxt(dkOf(e.id,date))):'<span class="bad">chưa đăng ký</span>'}</span>${day.nodk?' <span class="tag bad">Lỗi không đăng ký ca</span>':''}</div><div class="bar">${btn}<button data-act="edit" data-e="${e.id}" aria-expanded="${!!ed}">${ed?'Đóng':'Sửa giờ'}</button></div></div>
+    h+=`<section class="card"><div class="top"><div><span class="name">${esc(e.name)}</span> <span class="mute">${esc(e.code||'')}</span> <span class="mute">· Đăng ký: ${dkOf(e.id,date)==='N'?'<b>Nghỉ</b>: '+esc(dkLy(e.id,date)):dkOf(e.id,date)?esc(dkTxt(dkOf(e.id,date))):'<span class="bad">chưa đăng ký</span>'}</span>${day.nodk?' <span class="tag bad">Lỗi không đăng ký ca</span>':''}</div><div class="bar">${btn}<button data-act="edit" data-e="${e.id}" aria-expanded="${!!ed}">${ed?'Đóng':'Sửa giờ'}</button></div></div>
     ${timeline(day.segs,c)}
     <div class="top"><span class="num">${day.segs.map((s,i)=>`C${i+1}: ${esc(s.in||'?')}–${esc(s.out||'…')}`).join(' · ')||'<span class="mute">Chưa chấm</span>'}</span>
     <span>Tổng <b class="num">${hm(r.total)}</b>${r.ot?` · tăng ca <b class="num">${hm(r.ot)}</b>`:''} · <b>${r.cong} công</b> · <b class="num">${vnd(r.pay)}</b></span></div>`;
@@ -333,16 +334,22 @@ function chotBar(R){
 let dkNote='';
 /* đăng ký ca: từ ngày mai đến 7 ngày tới, tối đa 2 ca/ngày */
 const dkForm=today=>`<section class="card" id="dkca"><h2>Đăng ký ca làm</h2><span class="mute">Đăng ký trước ít nhất 1 ngày, tối đa 7 ngày; mỗi ngày tối đa 2 ca. Đi làm mà chưa đăng ký ca sẽ bị tính 1 lỗi.</span>
-  ${[1,2,3,4,5,6,7].map(i=>{const d=shift(today,i),v=dkOf(who,d).split('+');return `<div class="ln"><span>${DOW[wd(d)]} ${dmy(d).slice(0,5)}</span><span class="bar">${Object.entries(CA_KHO).map(([k,x])=>`<label><input type="checkbox" id="dk-${d}-${k}" data-f="dk" data-d="${d}" data-k="${k}"${v.includes(k)?' checked':''}> ${x[0]} ${x[1].slice(0,2)}–${x[2].slice(0,2)}h</label>`).join('')}</span></div>`}).join('')}
+  ${[1,2,3,4,5,6,7].map(i=>{const d=shift(today,i),code=dkOf(who,d),v=code.split('+'),off=code==='N'||nghiMo[d];
+    return `<div class="ln" style="flex-wrap:wrap"><span>${DOW[wd(d)]} ${dmy(d).slice(0,5)}</span><span class="bar">${Object.entries(CA_KHO).map(([k,x])=>`<label><input type="checkbox" id="dk-${d}-${k}" data-f="dk" data-d="${d}" data-k="${k}"${v.includes(k)?' checked':''}> ${x[0]} ${x[1].slice(0,2)}–${x[2].slice(0,2)}h</label>`).join('')}<label><input type="checkbox" id="dk-${d}-N" data-f="dkN" data-d="${d}"${off?' checked':''}> <b>Nghỉ</b></label></span>
+    ${off?`<span class="bar" style="width:100%"><input id="ly-${d}" data-keep placeholder="Lý do nghỉ (bắt buộc)" maxlength="150" value="${esc(dkLy(who,d))}" style="flex:1"><button data-act="dkN" data-d="${d}">${code==='N'?'Cập nhật lý do':'Lưu nghỉ'}</button></span>`:''}</div>`}).join('')}
   ${dkNote?`<span class="${dkNote.startsWith('Đã lưu')?'good':'bad'}">${esc(dkNote)}</span>`:''}</section>`;
-async function regCa(d,k,on,t){
-  const set=new Set(dkOf(who,d).split('+').filter(Boolean));on?set.add(k):set.delete(k);
-  if(set.size>2){t.checked=false;dkNote='Mỗi ngày chọn tối đa 2 ca.';return render(true)}
-  if(working){t.checked=!on;return}
-  const code=['S','C','T'].filter(x=>set.has(x)).join('+');working=true;
-  try{apply(await api('dk',{date:d,code}));dkNote='Đã lưu đăng ký '+dmy(d).slice(0,5)+': '+(dkTxt(code)||'không đi làm')}
+let nghiMo={};
+async function sendDk(d,code,reason){
+  if(working)return;working=true;
+  try{apply(await api('dk',{date:d,code,reason}));delete nghiMo[d];dkNote='Đã lưu đăng ký '+dmy(d).slice(0,5)+': '+(code==='N'?'nghỉ ('+reason+')':dkTxt(code)||'bỏ đăng ký')}
   catch(e){working=false;if(e.message==='HET_PHIEN')return fault(e);dkNote=e.message}
   working=false;render(true);
+}
+async function regCa(d,k,on,t){
+  const set=new Set(dkOf(who,d).split('+').filter(x=>x&&x!=='N'));on?set.add(k):set.delete(k);
+  if(set.size>2){t.checked=false;dkNote='Mỗi ngày chọn tối đa 2 ca.';return render(true)}
+  if(working){t.checked=!on;return}
+  delete nghiMo[d];return sendDk(d,['S','C','T'].filter(x=>set.has(x)).join('+'),'');
 }
 function vKiosk(){
   const e=S.emps[who];
@@ -357,10 +364,10 @@ function vKiosk(){
   const dkToday=dkOf(who,today);
   btn+=op?`<span class="tag good">Đang làm ca ${day.segs.indexOf(op)+1} từ ${esc(op.in)}</span><button class="pri big" data-act="kout" data-d="${today}">Chấm ra</button>`
     :day.segs.length>=2?'<span class="tag">Hôm nay đã đủ 2 ca</span>'
-    :`<button class="pri big" data-act="kin">Vào ca ${day.segs.length+1}</button>${!dkToday&&!day.nodk?'<span class="tag bad">Hôm nay bạn chưa đăng ký ca, vào ca sẽ bị tính 1 lỗi</span>':''}`;
+    :`<button class="pri big" data-act="kin">Vào ca ${day.segs.length+1}</button>${!/[SCT]/.test(dkToday)&&!day.nodk?`<span class="tag bad">${dkToday==='N'?'Hôm nay bạn đăng ký nghỉ':'Hôm nay bạn chưa đăng ký ca'}, vào ca sẽ bị tính 1 lỗi</span>`:''}`;
   const segs=getDay(who,reqDate).segs,mine=reqs().filter(r=>r.emp===who).slice(0,10);
   return `<section class="card"><div class="top"><span class="name">${esc(e.name)}</span><div class="bar">${e.manager?'<button data-act="mgr">Trang quản lý</button>':''}<button data-act="logout">Thoát</button></div></div>
-  <div class="bar">${btn}</div>${note?`<span class="good">${esc(note)}</span>`:''}${timeline(day.segs,c)}<span class="num">Hôm nay: ${day.segs.map(segTxt).join(' · ')||'chưa chấm'}</span><span class="mute">Ca đăng ký hôm nay: ${esc(dkTxt(dkToday))||'chưa đăng ký'}</span></section>
+  <div class="bar">${btn}</div>${note?`<span class="good">${esc(note)}</span>`:''}${timeline(day.segs,c)}<span class="num">Hôm nay: ${day.segs.map(segTxt).join(' · ')||'chưa chấm'}</span><span class="mute">Ca đăng ký hôm nay: ${dkToday==='N'?'Nghỉ: '+esc(dkLy(who,today)):esc(dkTxt(dkToday))||'chưa đăng ký'}</span></section>
   ${dkForm(today)}
   <section class="card"><h2>Công tháng ${m.slice(5)}: ${mm.cong} công · ${hm(mm.total)}</h2>${mm.days.map(d=>`<div class="ln"><span>${dmy(d.date)}</span><span class="num">${d.segs.map(segTxt).join(' · ')}</span></div>`).join('')||'<span class="mute">Chưa có lượt chấm công.</span>'}</section>
   <form class="card" id="req"><h2>Đơn xin sửa công</h2><div class="bar"><label>Ngày <input type="date" id="rdate" max="${today}" value="${reqDate}"></label>
@@ -409,7 +416,7 @@ async function sendReq(){
   }
   document.activeElement.blur();render(true);
 }
-const lock=()=>{pinNote='';pmonth='';token='';mgr=false;who=null;note='';tab='cc';openEdit={};sel=null;S.att={};S.adj={};S.req={};S.cfg={};S.emps={};S.dk={};dkNote=''};
+const lock=()=>{pinNote='';pmonth='';token='';mgr=false;who=null;note='';tab='cc';openEdit={};sel=null;S.att={};S.adj={};S.req={};S.cfg={};S.emps={};S.dk={};dkNote='';nghiMo={}};
 let down=false,pending=false;
 const typing=()=>{const a=document.activeElement;return a&&$('#view').contains(a)&&a.matches('input:not([type=checkbox])')};
 function render(force){
@@ -440,6 +447,7 @@ document.addEventListener('click',ev=>{
   const{act,v,e,d,ca,i}=b.dataset;
   if(act!=='rmemp')armed=null;
   if(act==='kin')return punch('in');
+  if(act==='dkN'){const d=b.dataset.d,ly=($('#ly-'+d)?.value||'').trim();if(!ly){dkNote='Hãy ghi lý do nghỉ.';return render(true)}return sendDk(d,'N',ly)}
   if(act==='kout')return punch('out');
   if(locked()&&!['logout','mgr'].includes(act))return;
   if(act==='here'){say('Đang lấy vị trí…');where().then(g=>{const k=$('#kcoord');if(k)k.value=g.lat.toFixed(6)+', '+g.lng.toFixed(6);say('Đã lấy vị trí (sai số GPS '+Math.round(g.acc)+'m). Đặt tên kho rồi bấm Thêm kho.')}).catch(fault);return}
@@ -480,6 +488,7 @@ document.addEventListener('change',ev=>{
   if(!f)return;
   if(f==='nodk')editDay(e,date,day=>{day.nodk=t.checked;if(!t.checked)day.dkOk=true});
   else if(f==='dk')return regCa(t.dataset.d,k,t.checked,t);
+  else if(f==='dkN'){const d=t.dataset.d;if(t.checked){nghiMo[d]=true;dkNote='';render(true);$('#ly-'+d)?.focus()}else{delete nghiMo[d];if(dkOf(who,d)==='N')return sendDk(d,'','');render(true)}return}
   else if(f==='in'||f==='out'||f==='ca')editDay(e,date,day=>{if(day.segs[+i])day.segs[+i][f]=f==='ca'?+t.value:t.value});
   else if(f==='hol')editDay(e,date,day=>day.holiday=t.checked);
   else if(f==='adj'){let v=t.value===''?null:Number(t.value);if(v!==null&&k==='errors')v=Math.max(0,Math.round(v));editAdj(e,k,v)}
