@@ -60,7 +60,7 @@ tfoot td{font-weight:700}
 const DEF={nhacGio:{S:'08:30',C:'13:30',T:'19:00',HC:'09:00'},nhacVao:15,nhacRa:30,mailQL:'',kpi:150,rateHi:30000,rateLo:20000,std30:224,std31:232,fine:50000,
  r0:0.15,                                                    /* dưới KPI: % trên toàn bộ doanh số */
  tiers:[{to:300,pct:0.25},{to:500,pct:0.4},{to:700,pct:0.6}],/* mốc 1–3: % trên toàn bộ doanh số */
- m4:1,                                                       /* mốc 4: phần trên 700tr */
+ m4:1,m4b:[{to:300,pct:0.5},{to:500,pct:0.7},{to:0,pct:1}],    /* mốc 4 (từ 700tr), lũy tiến: 0,5% phần đến 300tr + 0,7% phần 300–500tr + 1% phần trên 500tr */
  top:[600000,500000,500000],
  shifts:{S:['Sáng','08:00','12:00'],C:['Chiều','13:00','17:00'],T:['Tối','18:00','23:00'],HC:['Hành chính','08:00','17:00']},
  khos:[]};
@@ -89,15 +89,18 @@ function hoaHong(ds,c){
   if(t<=0)return 0;
   if(t<c.kpi)return ds*c.r0/100;
   for(const x of T)if(t<x.to)return ds*x.pct/100;
-  return T[1].to*1e6*T[1].pct/100+(T[2].to-T[1].to)*1e6*T[2].pct/100+(ds-T[2].to*1e6)*c.m4/100;
+  let sum=0,lo=0;
+  for(const x of c.m4b){const hi=x.to?x.to*1e6:Infinity;if(ds>lo)sum+=(Math.min(ds,hi)-lo)*x.pct/100;lo=hi}
+  return sum;
 }
 function hhText(ds,c){
   const t=ds/1e6,T=c.tiers;
   if(t<=0)return 'chưa có doanh số';
   if(t<c.kpi)return 'dưới KPI · '+c.r0+'%';
   for(let i=0;i<T.length;i++)if(t<T[i].to)return 'mốc '+(i+1)+' · '+T[i].pct+'%';
-  return 'mốc 4 · lũy tiến '+T[1].pct+'% / '+T[2].pct+'% / '+c.m4+'%';
+  return 'mốc 4 · lũy tiến '+c.m4b.map(x=>x.pct+'%').join(' / ');
 }
+const GIO_TAY_DEN='2026-12';   /* chỉ tháng 11 và 12/2026 nhập tổng giờ tay; từ 01/2027 tính theo giờ chấm trên app */
 const toTr=v=>{v=+v||0;return v>=100000?v/1e6:v};       /* gõ 500 hay 500000000 đều hiểu là 500 triệu */
 const dsOf=(id,m)=>toTr((S.adj[id+'_'+m]||{}).ds)*1e6;
 function topRank(id,m){
@@ -110,7 +113,7 @@ const prevMonth=m=>{let[y,n]=m.split('-').map(Number);n--;if(!n){n=12;y--}return
 /* Lương tháng của một nhân viên. Công nợ dương = công ty còn thiếu NV; ô "đã trả" để trống = đã trả đủ. */
 function payroll(id,month,c,depth=0){
   const e=S.emps[id]||{},k=id+'_'+month,a=S.adj[k]||{};
-  const m=calcMonth(S.att[k],month),H=m.total/60;
+  const m=calcMonth(S.att[k],month),manual=typeof a.gio==='number',H=manual?a.gio:m.total/60;   /* tổng giờ nhập tay (nếu có) thay cho giờ chấm công */
   const ds=dsOf(id,month),kpi=ds>=c.kpi*1e6,rate=kpi?c.rateHi:c.rateLo;
   const std=daysIn(month)>=31?c.std31:c.std30,base=+e.base||0;
   let cb,over=0;
@@ -119,14 +122,14 @@ function payroll(id,month,c,depth=0){
   else cb=H/std*base;
   cb=Math.round(cb/1000)*1000;
   const hh=Math.round(hoaHong(ds,c)),rk=topRank(id,month),top=rk>=0&&rk<3?(+c.top[rk]||0):0;
-  const worked=m.total>0,pc=worked?(+e.pc||0):0,dl=worked?(+e.dl||0):0;
+  const worked=H>0,pc=worked?(+e.pc||0):0,dl=worked?(+e.dl||0):0;
   const errors=+a.errors||0,fine=errors*c.fine,bonus=+a.bonus||0,ung=+a.ung||0;
   const income=cb+hh+top+pc+dl+bonus-fine;
   let carry=0;
   if(typeof a.debt==='number')carry=a.debt;
   else if(depth<120){const pa=S.adj[id+'_'+prevMonth(month)];if(pa&&pa.slip&&typeof pa.slip.left==='number')carry=pa.slip.left;else if(pa&&typeof pa.paid==='number')carry=payroll(id,prevMonth(month),c,depth+1).left}
   const due=income+carry-ung,paid=typeof a.paid==='number'?a.paid:null;
-  return{...m,H,ds,kpi,rate,std,base,over,cb,hh,rk,top,pc,dl,errors,fine,bonus,ung,income,carry,due,paid,left:paid===null?0:due-paid};
+  return{...m,H,manual,ds,kpi,rate,std,base,over,cb,hh,rk,top,pc,dl,errors,fine,bonus,ung,income,carry,due,paid,left:paid===null?0:due-paid};
 }
 
 const $=s=>document.querySelector(s);
@@ -227,10 +230,81 @@ function vNN(){
   return `<div class="bar"><span class="mute">${n} nhắc nhở chưa xem</span>${n?'<button data-act="seenall">Đánh dấu đã xem hết</button>':''}</div>`+
   all.map(x=>`<section class="card"${x.seen?' style="opacity:.6"':''}><div class="top"><span class="name">${esc(S.emps[x.emp]?.name||'?')}</span><span class="tag ${(KIND[x.kind]||[])[1]||''}">${esc((KIND[x.kind]||[x.kind])[0])}</span></div><span>${esc(x.msg)}</span><div class="bar"><button data-act="day2" data-v="${esc(x.date)}">Mở ngày ${esc(dmy(x.date))}</button>${x.seen?'<span class="mute">Đã xem</span>':`<button class="pri" data-act="tbseen" data-id="${esc(x.id)}">Đã xem</button>`}</div></section>`).join('');
 }
+/* ===== nhập lịch sử chấm công từ file Excel của máy chấm công cũ ===== */
+let apend=null;
+const timeOf=v=>{if(typeof v==='number'&&v>=0&&v<1){const m=Math.floor(v*1440+1e-6);return pad(Math.floor(m/60))+':'+pad(m%60)}const m=/(\d{1,2}):(\d\d)/.exec(String(v??''));return m&&+m[1]<24?pad(+m[1])+':'+m[2]:null};
+const dayNum=d=>Date.UTC(+d.slice(0,4),+d.slice(5,7)-1,+d.slice(8,10))/864e5;
+const numDay=n=>{const x=new Date(n*864e5);return x.getUTCFullYear()+'-'+pad(x.getUTCMonth()+1)+'-'+pad(x.getUTCDate())};
+function parseAttRows(rows,byKey){
+  let hr=-1,cN=-1,cD=-1,cT=-1;
+  for(let r=0;r<Math.min(rows.length,15)&&hr<0;r++){const h=rows[r].map(norm);
+    const n=h.findIndex(x=>/họ (và )?tên/.test(x)),d=h.findIndex(x=>/ngày/.test(x)&&!/giờ/.test(x)),t=h.findIndex(x=>/giờ/.test(x)&&!/ngày/.test(x));
+    if(n>=0&&d>=0){hr=r;cN=n;cD=d;cT=t}}
+  if(hr<0)return null;
+  const per={},miss=new Set();let n=0;
+  for(let r=hr+1;r<rows.length;r++){
+    const name=String(rows[r][cN]??'').trim();if(!name)continue;
+    const raw=rows[r][cD];let d=cellDate(raw),t=cT>=0?timeOf(rows[r][cT]):null;
+    if(!d&&typeof raw==='string'){d=cellDate(raw.trim().split(/[ T]/)[0]);t=t||timeOf(raw.trim().split(/[ T]/)[1])}
+    if(typeof raw==='number'&&raw%1&&!t)t=timeOf(raw%1);
+    if(!d||!t)continue;
+    const id=byKey[nameKey(name)];if(!id){miss.add(name);continue}
+    (per[id]=per[id]||[]).push(dayNum(d)*1440+toMin(t));n++;
+  }
+  return{per,miss:[...miss],n};
+}
+async function readAtt(file){
+  await loadXLSX();
+  const wb=XLSX.read(await file.arrayBuffer(),{type:'array'}),byKey={};
+  for(const e of emps(true))byKey[nameKey(e.name)]=e.id;
+  let best=null;
+  for(const sn of wb.SheetNames){const r=parseAttRows(XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:''}),byKey);if(r&&(!best||r.n>best.n))best=r}
+  if(!best||!best.n)throw new Error(best?'Không khớp được tên nào với danh sách nhân viên. Tên trong file: '+best.miss.slice(0,6).join(', '):'Không thấy cột Họ và tên / Ngày / Giờ chấm công trong file.');
+  const hm2=m=>pad(Math.floor(m/60))+':'+pad(m%60),docs={},open=[],over=[];let segN=0,days=0;
+  for(const[id,list]of Object.entries(best.per)){
+    list.sort((a,b)=>a-b);const keep=[];
+    for(const t of list)if(!keep.length||t-keep[keep.length-1]>=10)keep.push(t);   /* bỏ lần chấm trùng trong 10 phút */
+    const byDay={};
+    for(const t of keep){let dn=Math.floor(t/1440),m=t%1440;
+      const prev=byDay[dn-1];
+      if(m<240&&prev&&prev.length%2===1){prev.push(m+1440);continue}          /* ra ca qua nửa đêm: tính cho hôm trước */
+      (byDay[dn]=byDay[dn]||[]).push(m)}
+    for(const[dn,l]of Object.entries(byDay)){
+      const date=numDay(+dn),mo=date.slice(0,7),k=id+'_'+mo;
+      const doc=docs[k]||(docs[k]={...clone(S.att[k]),emp:id,month:mo,days:{...((S.att[k]||{}).days||{})}});
+      const segs=[];
+      for(let i=0;i<l.length;i+=2){const a=l[i],b=l[i+1];segs.push({ca:segs.length?2:1,in:hm2(a),out:b==null?'':hm2(b%1440)});if(b==null)open.push({id,date,t:hm2(a)})}
+      if(segs.length>2)over.push({id,date,n:segs.length});
+      const old=doc.days[String(+date.slice(8))]||{};
+      doc.days[String(+date.slice(8))]={...old,segs:segs.slice(0,2)};segN+=Math.min(segs.length,2);days++;
+    }
+  }
+  return{docs,people:Object.keys(best.per).length,days,segN,open,over,miss:best.miss,file:file.name,months:[...new Set(Object.values(docs).map(d=>d.month))].sort()};
+}
+function applyAtt(){
+  if(!apend)return;const p=apend;apend=null;
+  for(const[k,doc]of Object.entries(p.docs))save('att',k,doc);
+  month=p.months[0];
+  say('Đã nhập chấm công từ '+p.file+' cho '+p.people+' người. '+(p.open.length?p.open.length+' lượt thiếu giờ ra chưa được tính, hãy sửa ở tab Chấm công.':''));
+  render(true);
+}
+const attUpload=()=>{
+  let h=`<details class="card"${apend?' open':''}><summary><b>Nhập chấm công từ file máy chấm công</b></summary>
+  <span class="mute">File Excel có cột Họ và tên, Ngày chấm công, Giờ chấm công (mỗi dòng một lần chấm). App tự ghép thành lượt vào–ra, tối đa 2 lượt/ngày, bỏ lần chấm trùng trong 10 phút, ra ca sau nửa đêm tính cho hôm trước. Các ngày có trong file sẽ được thay bằng dữ liệu trong file.</span>
+  <input type="file" id="afile" accept=".xlsx,.xls,.csv">`;
+  if(apend){const p=apend,N=id=>esc(S.emps[id]?.name||id);
+    h+=`<div class="card" style="border-color:var(--acc)"><b>${esc(p.file)}</b><span>${p.people} người · ${p.days} ngày công · ${p.segN} lượt · tháng ${p.months.map(m=>m.slice(5)+'/'+m.slice(0,4)).join(', ')}</span>
+    ${p.open.length?`<span class="bad">${p.open.length} lượt chỉ có giờ vào, thiếu giờ ra (chưa tính giờ, cần sửa sau khi nhập):</span><div class="mute" style="max-height:200px;overflow:auto">${p.open.map(x=>`${N(x.id)} · ${dmy(x.date)} · vào ${x.t}`).join('<br>')}</div>`:''}
+    ${p.over.length?`<span class="bad">Ngày có hơn 2 lượt (chỉ lấy 2 lượt đầu): ${p.over.map(x=>N(x.id)+' '+dmy(x.date)).join(', ')}</span>`:''}
+    ${p.miss.length?`<span class="bad">Không khớp tên (bỏ qua): ${esc(p.miss.join(', '))}</span>`:''}
+    <div class="bar"><button class="pri" data-act="attok">Nhập vào app</button><button data-act="attno">Huỷ</button></div></div>`}
+  return h+'</details>';
+};
 /* ===== quản lý: chấm công theo ngày ===== */
 function vCC(){
   const c=cfg(),list=emps(),isToday=date===ymd(new Date());
   let h=`<div class="bar"><button data-act="day" data-v="-1" aria-label="Ngày trước">‹</button><input type="date" id="date" value="${date}"><button data-act="day" data-v="1" aria-label="Ngày sau">›</button><button data-act="today">Hôm nay</button><span class="mute">${DOW[wd(date)]}, ${dmy(date)}</span></div>`;
+  h+=attUpload();
   if(!list.length)return h+emptyCard();
   for(const e of list){
     const day=getDay(e.id,date),r=calcDay(day),op=day.segs.find(s=>s.in&&!s.out),code=plan(e.id,date);
@@ -345,7 +419,8 @@ function vBL(){
   let h=`<div class="bar"><label>Tháng <input type="month" id="month" value="${month}"></label><button data-act="csv">Chép bảng lương (dán vào Excel)</button><span class="mute">Tháng ${daysIn(month)} ngày · chuẩn cửa hàng ${daysIn(month)>=31?c.std31:c.std30}h · KPI ${c.kpi}tr</span></div>`;
   if(!R.length)return h+emptyCard();
   h+=chotBar(R);
-  h+=`<section class="card"><h2>Nhập doanh số tháng ${month.slice(5)}/${month.slice(0,4)} (đơn giao thành công)</h2><span class="mute">Gõ theo triệu (500) hoặc gõ đủ số tiền (500000000) đều được.</span><div class="slip">${R.map(({e,p})=>`<div class="ln"><span>${esc(e.name)} ${p.rk>=0&&p.rk<3?`<span class="tag good">TOP ${p.rk+1}</span>`:''}<br><span class="mute">${p.ds?vnd(p.ds)+' · ':''}${hhText(p.ds,c)} · thưởng ${vnd(p.hh)}</span></span><input type="number" step="any" min="0" inputmode="decimal" id="ds-${e.id}" data-f="adj" data-k="ds" data-e="${e.id}" value="${(S.adj[e.id+'_'+month]||{}).ds!=null?toTr(S.adj[e.id+'_'+month].ds):''}" placeholder="triệu"></div>`).join('')}</div></section>`;
+  h+=`<section class="card"><h2>Nhập doanh số và tổng giờ tháng ${month.slice(5)}/${month.slice(0,4)}</h2><span class="mute">Doanh số (đơn giao thành công): gõ theo triệu (500) hoặc đủ số tiền (500000000). ${month>GIO_TAY_DEN?'':'Tổng giờ (chỉ tháng 11 và 12/2026): gõ số thì lương tính theo số đó; để trống thì lấy theo giờ chấm trên app.'}</span><div class="slip">${R.map(({e,p})=>`<div class="ln"><span>${esc(e.name)} ${p.rk>=0&&p.rk<3?`<span class="tag good">TOP ${p.rk+1}</span>`:''}<br><span class="mute">${p.ds?vnd(p.ds)+' · ':''}${hhText(p.ds,c)} · thưởng ${vnd(p.hh)}</span></span><input type="number" step="any" min="0" inputmode="decimal" id="ds-${e.id}" data-f="adj" data-k="ds" data-e="${e.id}" value="${(S.adj[e.id+'_'+month]||{}).ds!=null?toTr(S.adj[e.id+'_'+month].ds):''}" placeholder="doanh số (tr)" aria-label="Doanh số ${esc(e.name)}"></div>
+  ${month>GIO_TAY_DEN&&!p.manual?'':`<div class="ln"><span class="mute">Tổng giờ ${esc(e.name)}${p.manual?' (nhập tay)':''}</span><input type="number" step="any" min="0" inputmode="decimal" id="gio-${e.id}" data-f="adj" data-k="gio" data-e="${e.id}" value="${p.manual?p.H:''}" placeholder="chấm công: ${+(calcMonth(S.att[e.id+'_'+month],month).total/60).toFixed(2)}" aria-label="Tổng giờ ${esc(e.name)}"></div>`}`).join('')}</div></section>`;
   const fmt=(v,money)=>money?vnd(v):v.toLocaleString('vi-VN');
   h+=`<div class="scroll"><table><thead><tr><th>Nhân viên</th>${COLS.map(x=>`<th>${x[0]}</th>`).join('')}</tr></thead><tbody>${R.map(({e,p})=>`<tr><td><button data-act="sel" data-e="${e.id}">${esc(e.name)}</button></td>${COLS.map(x=>`<td class="num">${fmt(x[1](p),x[2])}</td>`).join('')}</tr>`).join('')}</tbody>
   <tfoot><tr><td>Tổng</td>${COLS.map(x=>`<td class="num">${fmt(R.reduce((a,r)=>a+x[1](r.p),0),x[2])}</td>`).join('')}</tr></tfoot></table></div>`;
@@ -376,10 +451,10 @@ function vBL(){
 }
 
 const cbText=(e,p)=>e.loc==='store'
-  ?(p.H>=p.std?`đủ ${p.std}h: ${vnd(p.base)} + ${hm(p.over*60)} vượt × ${vnd(p.rate)}`:`${hm(p.total)} / ${p.std}h × ${vnd(p.base)}`)
-  :`${hm(p.total)} × ${vnd(p.rate)}/giờ`;
+  ?(p.H>=p.std?`đủ ${p.std}h: ${vnd(p.base)} + ${hm(p.over*60)} vượt × ${vnd(p.rate)}`:`${hm(p.H*60)} / ${p.std}h × ${vnd(p.base)}`)
+  :`${hm(p.H*60)} × ${vnd(p.rate)}/giờ`;
 const slipLines=(e,p)=>{const c=cfg();return[
-  [`Doanh số (${p.kpi?'đạt':'chưa đạt'} KPI ${c.kpi}tr)`,vnd(p.ds)],['Tổng giờ làm',hm(p.total)],
+  [`Doanh số (${p.kpi?'đạt':'chưa đạt'} KPI ${c.kpi}tr)`,vnd(p.ds)],['Tổng giờ làm',hm(p.H*60)],
   [`Lương cơ bản (${cbText(e,p)})`,vnd(p.cb)],[`Thưởng % doanh số (${hhText(p.ds,c)})`,vnd(p.hh)],[`Thưởng TOP${p.rk>=0&&p.rk<3?' '+(p.rk+1):''}`,vnd(p.top)],
   ['Phụ cấp',vnd(p.pc)],['Đi lại',vnd(p.dl)],['Thưởng khác',vnd(p.bonus)],[`Lỗi vi phạm (${p.errors} lỗi)`,vnd(-p.fine)],
   ['Thu nhập tháng này',vnd(p.income),'sum'],['Công nợ tháng trước',vnd(p.carry)],['Tạm ứng',vnd(-p.ung)],['Thực lĩnh',vnd(p.due),'sum'],
@@ -412,8 +487,9 @@ function vCD(){
   <p class="mute">Cửa hàng: đủ giờ chuẩn nhận đủ lương cơ bản, giờ vượt tính theo lương giờ ở trên; thiếu giờ thì chia tỷ lệ. Tại nhà: tổng giờ × lương giờ.</p></div>
   <div><b>Thưởng % doanh số</b>${num('r0','Dưới KPI (% toàn bộ doanh số)',0.01)}
   ${c.tiers.map((t,i)=>`<div class="ln"><span>Mốc ${i+1}: dưới <input type="number" id="t-${i}-to" data-f="tier" data-i="${i}" data-p="to" value="${t.to}" style="width:5em"> tr</span><span><input type="number" step="0.01" id="t-${i}-pct" data-f="tier" data-i="${i}" data-p="pct" value="${t.pct}" style="width:5em"> %</span></div>`).join('')}
-  ${num('m4','Mốc 4: phần trên '+c.tiers[2].to+'tr (%)',0.01)}
-  <p class="mute">Mốc 4 (từ ${c.tiers[2].to}tr) tính lũy tiến: ${c.tiers[1].pct}% phần đến ${c.tiers[1].to}tr + ${c.tiers[2].pct}% phần ${c.tiers[1].to}–${c.tiers[2].to}tr + ${c.m4}% phần còn lại. Ví dụ 1 tỷ: ${vnd(hoaHong(1e9,c))}.</p></div>
+  <b>Mốc 4: từ ${c.tiers[2].to}tr, tính lũy tiến</b>
+  ${c.m4b.map((x,i)=>`<div class="ln"><span>${i?'Phần từ '+c.m4b[i-1].to+'tr':'Phần từ 0'}${x.to?` đến <input type="number" id="m4-${i}-to" data-f="m4b" data-i="${i}" data-p="to" value="${x.to}" style="width:5em"> tr`:' trở lên'}</span><span><input type="number" step="0.01" id="m4-${i}-pct" data-f="m4b" data-i="${i}" data-p="pct" value="${x.pct}" style="width:5em"> %</span></div>`).join('')}
+  <p class="mute">Ví dụ 750tr: ${vnd(hoaHong(750e6,c))} · 1 tỷ: ${vnd(hoaHong(1e9,c))}.</p></div>
   <div><b>Thưởng TOP doanh số</b>${c.top.map((v,i)=>`<div class="ln"><span>TOP ${i+1}</span><input type="number" step="10000" id="top-${i}" data-f="top" data-i="${i}" value="${v}"></div>`).join('')}
   <b>Giờ các ca</b>${Object.entries(c.shifts).map(([k,s])=>`<div class="ln"><span>${s[0]}</span><span><input type="time" id="sh-${k}-1" data-f="sh" data-k="${k}" data-i="1" value="${s[1]}"> – <input type="time" id="sh-${k}-2" data-f="sh" data-k="${k}" data-i="2" value="${s[2]}"></span></div>`).join('')}</div></div></section>`;
 }
@@ -603,6 +679,8 @@ document.addEventListener('click',ev=>{
   else if(act==='rmseg')return editDay(e,date,day=>{day.segs.splice(+i,1);day.segs.forEach((s,j)=>s.ca=j?2:1)});
   else if(act==='sel'){sel=e;render(true);$('#slip')?.scrollIntoView({block:'start'});return}
   else if(act==='lichok')return applyLich();
+  else if(act==='attok')return applyAtt();
+  else if(act==='attno'){apend=null;say('')}
   else if(act==='lichno'){lpend=null;say('')}
   else if(act==='chot')return chot(false);
   else if(act==='unchot')return chot(true);
@@ -628,6 +706,7 @@ document.addEventListener('change',ev=>{
   if(t.id==='date'){if(t.value)date=t.value;return render()}
   if(t.id==='month'){if(t.value)month=t.value;return render()}
   if(t.id==='pmonth'){pmonth=t.value;return render(true)}
+  if(t.id==='afile'){const f=t.files[0];t.value='';if(f){say('Đang đọc file…');readAtt(f).then(p=>{apend=p;say('');render(true)}).catch(e=>{apend=null;say(e.message)})}return}
   if(t.id==='lfile'){const f=t.files[0];t.value='';if(f){say('Đang đọc file…');readLich(f).then(p=>{lpend=p;say('');render(true)}).catch(e=>{lpend=null;say(e.message)})}return}
   if(t.id==='week'){if(t.value)week=mon(t.value);return render(true)}
   if(!f)return;
@@ -635,7 +714,7 @@ document.addEventListener('change',ev=>{
   if(f==='in'||f==='out')editDay(e,date,day=>{if(day.segs[+i])day.segs[+i][f]=t.value});
   else if(f==='lich')setPlan(e,+i,t.value);
   else if(f==='plan')setPlanDate(e,date,t.value);
-  else if(f==='adj'){let v=num();if(v!==null&&k==='errors')v=Math.max(0,Math.round(v));if(v!==null&&k==='ds')v=Math.max(0,toTr(v));editAdj(e,k,v)}
+  else if(f==='adj'){let v=num();if(v!==null&&k==='errors')v=Math.max(0,Math.round(v));if(v!==null&&k==='ds')v=Math.max(0,toTr(v));if(v!==null&&k==='gio')v=Math.max(0,Math.round(v*1000)/1000);editAdj(e,k,v)}
   else if(f==='name'){if(t.value.trim())save('emps',e,{...S.emps[e],name:t.value.trim()})}
   else if(f==='pin'){const x=t.value.trim();if(!/^\d{4,8}$/.test(x))return say('PIN gồm 4 đến 8 chữ số.');say('');save('emps',e,{...S.emps[e],pin:x})}
   else if(f==='loc')save('emps',e,{...S.emps[e],loc:t.value});
@@ -645,6 +724,7 @@ document.addEventListener('change',ev=>{
   else if(f==='base'||f==='pc'||f==='dl')save('emps',e,{...S.emps[e],[f]:Math.max(0,+t.value||0)});
   else if(f==='cfg'){if(t.value!=='')save('cfg','main',{...cfg(),[k]:Math.max(0,+t.value)})}
   else if(f==='tier'){if(t.value!==''){const c=clone(cfg());c.tiers[+i][p]=+t.value;save('cfg','main',c)}}
+  else if(f==='m4b'){if(t.value!==''){const c=clone(cfg());c.m4b[+i][p]=+t.value;save('cfg','main',c)}}
   else if(f==='top'){if(t.value!==''){const c=clone(cfg());c.top[+i]=+t.value;save('cfg','main',c)}}
   else if(f==='sh'){if(t.value){const c=clone(cfg());c.shifts[k][+i]=t.value;save('cfg','main',c)}}
   else if(f==='kho'){
