@@ -104,7 +104,7 @@ const slipLines=(e,p)=>[
   [`Chuyên cần (${p.cong} công)`,vnd(p.cc)],['Thưởng đủ giờ',vnd(p.dg)],['Hỗ trợ đi lại',vnd(p.dl)],['Phụ cấp thâm niên',vnd(p.pc)],
   [`Lỗi vi phạm (${p.errors} lỗi${p.nodk?' + '+p.nodk+' lỗi không đăng ký ca':''})`,vnd(-p.fine)],['Thưởng khác',vnd(p.bonus)],
   ['Thu nhập tháng này',vnd(p.month),'sum'],['Công nợ tháng trước',vnd(p.carry)],['Tổng phải trả',vnd(p.due),'sum'],
-  ['Đã trả / đã ứng',vnd(p.paid??p.due)],['Công nợ chuyển tháng sau',vnd(p.left),'sum']];
+  ['Đã trả / đã ứng',vnd(p.paid)],['Công nợ chuyển tháng sau',vnd(p.left),'sum']];
 /* đủ thâm niên khi tròn số năm tính đến ngày 1 của tháng lương */
 function seniority(start,month,years){
   if(!/^\d{4}-\d\d-\d\d$/.test(start||''))return false;
@@ -121,9 +121,9 @@ function payroll(emp,month,atts,adjs,c,depth=0){
   if(typeof adj.debt==='number')carry=adj.debt;
   else if(depth<120){const pm=prevMonth(month),pa=adjs[emp+'_'+pm];
     if(pa&&pa.slip&&typeof pa.slip.left==='number')carry=pa.slip.left;   /* tháng trước đã chốt: lấy số đã chốt */
-    else if(pa&&typeof pa.paid==='number'){const p=payroll(emp,pm,atts,adjs,c,depth+1);carry=p.left}}
-  const due=r.month+carry,paid=typeof adj.paid==='number'?adj.paid:null;
-  return{...r,carry,due,paid,left:paid===null?0:due-paid};
+    else if(pa||atts[emp+'_'+pm]){const p=payroll(emp,pm,atts,adjs,c,depth+1);carry=p.left}}   /* tháng trước còn nợ thì tự chuyển sang */
+  const due=r.month+carry,paid=typeof adj.paid==='number'?adj.paid:0;   /* trống = 0, chưa trả */
+  return{...r,carry,due,paid,left:due-paid};
 }
 
 const $=s=>document.querySelector(s);
@@ -235,7 +235,7 @@ function vCC(){
   return h;
 }
 const rows=()=>emps(true).map(e=>({e,p:payroll(e.id,month,S.att,S.adj,{...cfg(),starts:Object.fromEntries(Object.entries(S.emps).map(([k,v])=>[k,v.start]))})})).filter(x=>x.e.active!==false||x.p.total||x.p.carry||x.p.bonus);
-const COLS=[['Công',p=>p.cong],['Giờ',p=>+p.hours.toFixed(2)],['Giờ tăng ca',p=>+(p.ot/60).toFixed(2)],['Lương giờ',p=>p.wage,1],['Chuyên cần',p=>p.cc,1],['Đủ giờ',p=>p.dg,1],['Đi lại',p=>p.dl,1],['Phụ cấp',p=>p.pc,1],['Phạt lỗi',p=>-p.fine,1],['Thưởng khác',p=>p.bonus,1],['Nợ tháng trước',p=>p.carry,1],['Phải trả',p=>p.due,1],['Đã trả',p=>p.paid??p.due,1],['Còn nợ',p=>p.left,1]];
+const COLS=[['Công',p=>p.cong],['Giờ',p=>+p.hours.toFixed(2)],['Giờ tăng ca',p=>+(p.ot/60).toFixed(2)],['Lương giờ',p=>p.wage,1],['Chuyên cần',p=>p.cc,1],['Đủ giờ',p=>p.dg,1],['Đi lại',p=>p.dl,1],['Phụ cấp',p=>p.pc,1],['Phạt lỗi',p=>-p.fine,1],['Thưởng khác',p=>p.bonus,1],['Nợ tháng trước',p=>p.carry,1],['Phải trả',p=>p.due,1],['Đã trả',p=>p.paid,1],['Còn nợ',p=>p.left,1]];
 function vBL(){
   const R=rows();
   let h=`<div class="bar"><label>Tháng <input type="month" id="month" value="${month}"></label><button data-act="csv">Xuất file CSV</button></div>`;
@@ -258,7 +258,7 @@ function vBL(){
   ${L('Thu nhập tháng này',vnd(p.month),'sum')}
   ${L('Công nợ tháng trước',inp('debt',a.debt,'tự động: '+Math.round(p.carry)))}
   ${L('Tổng phải trả',vnd(p.due),'sum')}
-  ${L('Đã trả / đã ứng',inp('paid',a.paid,'trống = trả đủ'))}
+  ${L('Đã trả / đã ứng',inp('paid',a.paid,'trống = 0 (chưa trả)'))}
   ${L('Công nợ chuyển tháng sau',vnd(p.left),'sum')}
   <p class="mute">Công nợ dương là kho còn thiếu nhân viên. Số âm là nhân viên đã ứng dư, tháng sau sẽ trừ.</p></div>
   <div><b>Chi tiết ngày công</b>${p.days.map(d=>L(`${pad(d.d)}/${month.slice(5)}${d.hol?' <span class="tag bad">lễ</span>':''} · ${hm(d.total)} · ${d.cong} công`,vnd(d.pay))).join('')||'<p class="mute">Tháng này chưa có lượt chấm công.</p>'}</div></div></section>`;

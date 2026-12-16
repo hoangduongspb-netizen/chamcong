@@ -129,9 +129,9 @@ function payroll(id,month,c,depth=0){
   const income=cb+hh+top+pc+dl+bonus-fine;
   let carry=0;
   if(typeof a.debt==='number')carry=a.debt;
-  else if(depth<120){const pa=S.adj[id+'_'+prevMonth(month)];if(pa&&pa.slip&&typeof pa.slip.left==='number')carry=pa.slip.left;else if(pa&&typeof pa.paid==='number')carry=payroll(id,prevMonth(month),c,depth+1).left}
-  const due=income+carry-ung,paid=typeof a.paid==='number'?a.paid:null;
-  return{...m,H,manual,ds,kpiChot,kpi,rate,std,base,over,cb,hh,rk,top,pc,dl,errors,fine,bonus,ung,income,carry,due,paid,left:paid===null?0:due-paid};
+  else if(depth<120){const pa=S.adj[id+'_'+prevMonth(month)];if(pa&&pa.slip&&typeof pa.slip.left==='number')carry=pa.slip.left;else if(pa||S.att[id+'_'+prevMonth(month)])carry=payroll(id,prevMonth(month),c,depth+1).left}   /* tháng trước còn nợ thì tự chuyển sang */
+  const due=income+carry-ung,paid=typeof a.paid==='number'?a.paid:0;   /* trống = 0, chưa trả */
+  return{...m,H,manual,ds,kpiChot,kpi,rate,std,base,over,cb,hh,rk,top,pc,dl,errors,fine,bonus,ung,income,carry,due,paid,left:due-paid};
 }
 
 const $=s=>document.querySelector(s);
@@ -416,7 +416,7 @@ function vLich(){
 
 /* ===== quản lý: doanh số & bảng lương ===== */
 const rows=()=>{const c=cfg();return emps(true).filter(e=>!e.manager||S.att[e.id+'_'+month]).map(e=>({e,p:payroll(e.id,month,c)})).filter(x=>x.e.active!==false||x.p.total||x.p.ds||x.p.carry)};
-const COLS=[['Tổng giờ',p=>+p.H.toFixed(2)],['Lương cơ bản',p=>p.cb,1],['Doanh số',p=>p.ds,1],['Thưởng % DS',p=>p.hh,1],['Thưởng TOP',p=>p.top,1],['Phụ cấp',p=>p.pc,1],['Đi lại',p=>p.dl,1],['Thưởng khác',p=>p.bonus,1],['Lỗi vi phạm',p=>-p.fine,1],['Công nợ',p=>p.carry,1],['Tạm ứng',p=>-p.ung,1],['Thực lĩnh',p=>p.due,1],['Đã trả',p=>p.paid??p.due,1],['Còn nợ',p=>p.left,1]];
+const COLS=[['Tổng giờ',p=>+p.H.toFixed(2)],['Lương cơ bản',p=>p.cb,1],['Doanh số',p=>p.ds,1],['Thưởng % DS',p=>p.hh,1],['Thưởng TOP',p=>p.top,1],['Phụ cấp',p=>p.pc,1],['Đi lại',p=>p.dl,1],['Thưởng khác',p=>p.bonus,1],['Lỗi vi phạm',p=>-p.fine,1],['Công nợ',p=>p.carry,1],['Tạm ứng',p=>-p.ung,1],['Thực lĩnh',p=>p.due,1],['Đã trả',p=>p.paid,1],['Còn nợ',p=>p.left,1]];
 function vBL(){
   const R=rows(),c=cfg();
   let h=`<div class="bar"><label>Tháng <input type="month" id="month" value="${month}"></label><button data-act="csv">Chép bảng lương (dán vào Excel)</button><span class="mute">Tháng ${daysIn(month)} ngày · chuẩn cửa hàng ${daysIn(month)>=31?c.std31:c.std30}h · KPI ${c.kpi}tr</span></div>`;
@@ -446,7 +446,7 @@ function vBL(){
   ${L('Công nợ tháng trước',inp('debt',a.debt,'tự động: '+Math.round(p.carry)))}
   ${L('Tạm ứng trong tháng',inp('ung',a.ung,'0'))}
   ${L('Thực lĩnh',vnd(p.due),'sum')}
-  ${L('Đã trả',inp('paid',a.paid,'trống = trả đủ'))}
+  ${L('Đã trả',inp('paid',a.paid,'trống = 0 (chưa trả)'))}
   ${L('Công nợ chuyển tháng sau',vnd(p.left),'sum')}
   <p class="mute">Công nợ dương là công ty còn thiếu nhân viên, số âm là nhân viên đã nhận dư. Tháng sau tự cộng hoặc trừ.</p></div>
   <div><b>Chi tiết ngày công</b>${p.days.map(d=>L(`${DOW[wd(d.date)]} ${dmy(d.date)} · ${d.segs.map(segTxt).join(' · ')}`,hm(d.total))).join('')||'<p class="mute">Tháng này chưa có lượt chấm công.</p>'}</div></div></section>`;
@@ -461,7 +461,7 @@ const slipLines=(e,p)=>{const c=cfg();return[
   [`Lương cơ bản (${cbText(e,p)})`,vnd(p.cb)],[`Thưởng % doanh số (${hhText(p.ds,c)})`,vnd(p.hh)],[`Thưởng TOP${p.rk>=0&&p.rk<3?' '+(p.rk+1):''}`,vnd(p.top)],
   ['Phụ cấp',vnd(p.pc)],['Đi lại',vnd(p.dl)],['Thưởng khác',vnd(p.bonus)],[`Lỗi vi phạm (${p.errors} lỗi)`,vnd(-p.fine)],
   ['Thu nhập tháng này',vnd(p.income),'sum'],['Công nợ tháng trước',vnd(p.carry)],['Tạm ứng',vnd(-p.ung)],['Thực lĩnh',vnd(p.due),'sum'],
-  ['Đã trả',vnd(p.paid??p.due)],['Công nợ chuyển tháng sau',vnd(p.left),'sum']]};
+  ['Đã trả',vnd(p.paid)],['Công nợ chuyển tháng sau',vnd(p.left),'sum']]};
 /* ===== quản lý: nhân viên ===== */
 function vNV(){
   const money=(f,e,l)=>`<label>${l} <input type="number" step="1000" id="${f}-${e.id}" data-f="${f}" data-e="${e.id}" value="${esc(e[f]??0)}"></label>`;
