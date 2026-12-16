@@ -86,23 +86,35 @@ function calcDay(day,date,c){
   return{total,norm,ot:otm,hol,pay,cong,ca,open};
 }
 const tier=(list,v)=>list.reduce((r,x)=>(x.over?v>x.from:v>=x.from)&&x.from>=r.from?x:r,{from:-1,amt:0}).amt;
+/* quên chấm ra: máy chủ nhắc (qrAt); trong 24 giờ có gửi đơn sửa công hoặc quản lý sửa giờ ra thì không tính.
+   Quá 24 giờ chưa sửa = 1 lần (3 lần = 1 lỗi). Quản lý tick tay (qrForce) hoặc bỏ tick (qrMien). */
+const qrState=(day,date,emp)=>{
+  if(!day||day.qrMien)return'';if(day.qrForce)return'tinh';if(!day.qrAt)return'';
+  const lim=Date.parse(day.qrAt)+864e5;
+  if(day.fixAt&&Date.parse(day.fixAt)<=lim)return'';
+  if(Object.values(S.req||{}).some(r=>r.emp===emp&&r.date===date&&r.status!=='tuchoi'&&Date.parse(r.at)<=lim))return'';
+  return Date.now()<lim?'cho':'tinh';
+};
+const isQR=(day,date,emp)=>qrState(day,date,emp)==='tinh';
+const qrHan=day=>{const x=new Date(Date.parse(day.qrAt)+864e5);return pad(x.getHours())+':'+pad(x.getMinutes())+' '+pad(x.getDate())+'/'+pad(x.getMonth()+1)};
 function calcMonth(att,adj,month,c){
-  let total=0,norm=0,ot=0,holm=0,pay=0,cong=0,open=0,nodk=0;const days=[];
+  let total=0,norm=0,ot=0,holm=0,pay=0,cong=0,open=0,nodk=0,qr=0;const days=[];
   for(const [d,day] of Object.entries((att&&att.days)||{}).sort((a,b)=>a[0]-b[0])){
     const date=month+'-'+String(d).padStart(2,'0'),r=calcDay(day,date,c);
-    total+=r.total;norm+=r.norm;ot+=r.ot;if(r.hol)holm+=r.total;pay+=r.pay;cong+=r.cong;if(r.open)open++;if(day.nodk)nodk++;
+    total+=r.total;norm+=r.norm;ot+=r.ot;if(r.hol)holm+=r.total;pay+=r.pay;cong+=r.cong;if(r.open)open++;if(day.nodk)nodk++;if(isQR(day,date,att&&att.emp))qr++;
     if((day.segs||[]).length)days.push({d:+d,date,...r,segs:day.segs});
   }
   const hours=total/60,wage=Math.round(pay);
   const cc=tier(c.cc,cong),dg=tier(c.dg,hours),dl=tier(c.dl,cong);
-  const errors=(adj&&adj.errors)||0,bonus=(adj&&adj.bonus)||0,fine=(errors+nodk)*c.fine;   /* + lỗi không đăng ký ca (tự tính) */
-  return{total,norm,ot,holm,wage,cong,hours,cc,dg,dl,errors,nodk,fine,bonus,open,days,month:wage+cc+dg+dl+bonus-fine};
+  const qrLoi=adj&&adj.mienQR?0:Math.floor(qr/3);   /* 3 lần quên chấm ra = 1 lỗi */
+  const errors=(adj&&adj.errors)||0,bonus=(adj&&adj.bonus)||0,fine=(errors+nodk+qrLoi)*c.fine;   /* + lỗi không đăng ký ca, quên chấm ra (tự tính) */
+  return{total,norm,ot,holm,wage,cong,hours,cc,dg,dl,errors,nodk,qr,qrLoi,fine,bonus,open,days,month:wage+cc+dg+dl+bonus-fine};
 }
 const slipLines=(e,p)=>[
   ['Tổng giờ làm',hm(p.total)],
   [`Lương giờ (${hm(p.norm)} thường, ${hm(p.ot)} tăng ca${p.holm?', '+hm(p.holm)+' ngày lễ':''})`,vnd(p.wage)],
   [`Chuyên cần (${p.cong} công)`,vnd(p.cc)],['Thưởng đủ giờ',vnd(p.dg)],['Hỗ trợ đi lại',vnd(p.dl)],['Phụ cấp thâm niên',vnd(p.pc)],
-  [`Lỗi vi phạm (${p.errors} lỗi${p.nodk?' + '+p.nodk+' lỗi không đăng ký ca':''})`,vnd(-p.fine)],['Thưởng khác',vnd(p.bonus)],
+  [`Lỗi vi phạm (${p.errors} lỗi${p.nodk?' + '+p.nodk+' lỗi không đăng ký ca':''}${p.qrLoi?' + '+p.qrLoi+' lỗi quên chấm ra':''})`,vnd(-p.fine)],['Thưởng khác',vnd(p.bonus)],
   ['Thu nhập tháng này',vnd(p.month),'sum'],['Công nợ tháng trước',vnd(p.carry)],['Tổng phải trả',vnd(p.due),'sum'],
   ['Đã trả / đã ứng',vnd(p.paid)],['Công nợ chuyển tháng sau',vnd(p.left),'sum']];
 /* đủ thâm niên khi tròn số năm tính đến ngày 1 của tháng lương */
@@ -188,6 +200,8 @@ function editDay(emp,d,fn){
   const m=d.slice(0,7),n=String(+d.slice(8)),id=emp+'_'+m;
   const doc=clone(S.att[id]);doc.emp=emp;doc.month=m;doc.days=doc.days||{};
   const day=doc.days[n]||{segs:[]};day.segs=day.segs||[];fn(day);doc.days[n]=day;
+  /* đã có nhắc quên chấm ra mà nay đủ giờ ra: ghi lúc sửa để xét hạn 24 giờ */
+  if(day.qrAt&&!day.fixAt&&!day.segs.some(s=>{if(s.in&&!s.out)return true;const p=span(s);return p&&p[1]-p[0]>960}))day.fixAt=new Date().toISOString();
   save('att',id,doc);
 }
 const getDay=(emp,d)=>((S.att[emp+'_'+d.slice(0,7)]||{}).days||{})[String(+d.slice(8))]||{segs:[]};
@@ -218,14 +232,14 @@ function vCC(){
       else if(day.segs.length<2)btn+=`<button class="${day.segs.length?'':'pri'}" data-act="in" data-e="${e.id}">Vào ca ${day.segs.length+1}</button>`;
     }else if(op)btn=`<span class="tag bad">Thiếu giờ ra</span>`;
     const ed=openEdit[e.id];
-    h+=`<section class="card"><div class="top"><div><span class="name">${esc(e.name)}</span> <span class="tag">${DOW[wd(date)]} ${dmy(date).slice(0,5)}</span> <span class="mute">${esc(e.code||'')}</span> <span class="mute">· Đăng ký: ${dkOf(e.id,date)==='N'?'<b>Nghỉ</b>: '+esc(dkLy(e.id,date)):dkOf(e.id,date)?esc(dkTxt(dkOf(e.id,date))):'<span class="bad">chưa đăng ký</span>'}</span>${day.nodk?' <span class="tag bad">Lỗi không đăng ký ca</span>':''}</div><div class="bar">${btn}<button data-act="edit" data-e="${e.id}" aria-expanded="${!!ed}">${ed?'Đóng':'Sửa giờ'}</button></div></div>
+    h+=`<section class="card"><div class="top"><div><span class="name">${esc(e.name)}</span> <span class="tag">${DOW[wd(date)]} ${dmy(date).slice(0,5)}</span> <span class="mute">${esc(e.code||'')}</span> <span class="mute">· Đăng ký: ${dkOf(e.id,date)==='N'?'<b>Nghỉ</b>: '+esc(dkLy(e.id,date)):dkOf(e.id,date)?esc(dkTxt(dkOf(e.id,date))):'<span class="bad">chưa đăng ký</span>'}</span>${day.nodk?' <span class="tag bad">Lỗi không đăng ký ca</span>':''}${{tinh:' <span class="tag bad">Quên chấm ra</span>',cho:` <span class="tag">Quên chấm ra, hạn sửa đến ${qrHan(day)}</span>`}[qrState(day,date,e.id)]||''}</div><div class="bar">${btn}<button data-act="edit" data-e="${e.id}" aria-expanded="${!!ed}">${ed?'Đóng':'Sửa giờ'}</button></div></div>
     ${timeline(day.segs,c)}
     <div class="top"><span class="num">${day.segs.map((s,i)=>`C${i+1}: ${esc(s.in||'?')}–${esc(s.out||'…')}`).join(' · ')||'<span class="mute">Chưa chấm</span>'}</span>
     <span>Tổng <b class="num">${hm(r.total)}</b>${r.ot?` · tăng ca <b class="num">${hm(r.ot)}</b>`:''} · <b>${r.cong} công</b> · <b class="num">${vnd(r.pay)}</b></span></div>`;
     if(ed){
       h+=day.segs.map((s,i)=>`<div class="seg"><b style="width:3.5em">Ca ${i+1}</b>
       <label>Vào <input type="time" id="in-${e.id}-${i}" data-f="in" data-e="${e.id}" data-i="${i}" value="${esc(s.in)}"></label><label>Ra <input type="time" id="out-${e.id}-${i}" data-f="out" data-e="${e.id}" data-i="${i}" value="${esc(s.out)}"></label><button class="del" data-act="rmseg" data-e="${e.id}" data-i="${i}">Xoá</button></div>`).join('');
-      h+=`<div class="bar">${day.segs.length<2?`<button data-act="addseg" data-e="${e.id}">+ Thêm lượt vào–ra</button>`:''}<label><input type="checkbox" id="nodk-${e.id}" data-f="nodk" data-e="${e.id}"${day.nodk?' checked':''}> Tính lỗi không đăng ký ca</label><label><input type="checkbox" id="hol-${e.id}" data-f="hol" data-e="${e.id}"${r.hol?' checked':''}> Tính lương ngày lễ</label></div>`;
+      h+=`<div class="bar">${day.segs.length<2?`<button data-act="addseg" data-e="${e.id}">+ Thêm lượt vào–ra</button>`:''}<label><input type="checkbox" id="qr-${e.id}" data-f="qr" data-e="${e.id}"${isQR(day,date,e.id)?' checked':''}> Tính là quên chấm ra</label><label><input type="checkbox" id="nodk-${e.id}" data-f="nodk" data-e="${e.id}"${day.nodk?' checked':''}> Tính lỗi không đăng ký ca</label><label><input type="checkbox" id="hol-${e.id}" data-f="hol" data-e="${e.id}"${r.hol?' checked':''}> Tính lương ngày lễ</label></div>`;
     }
     if(day.segs.some(s=>{const p=span(s);return p&&p[1]-p[0]>960}))h+=`<span class="bad">Có lượt dài quá 16 giờ (quên chấm ra) nên chưa tính giờ. Bấm Sửa giờ để nhập giờ ra đúng.</span>`;
     const spans=day.segs.map(span).filter(Boolean).sort((a,b)=>a[0]-b[0]);
@@ -253,7 +267,7 @@ function vBL(){
   ${L(`Lương giờ (${hm(p.norm)} thường, ${hm(p.ot)} tăng ca${p.holm?', '+hm(p.holm)+' ngày lễ':''})`,vnd(p.wage))}
   ${L(`Chuyên cần (${p.cong} công)`,vnd(p.cc))}${L(`Đủ giờ (${hm(p.total)})`,vnd(p.dg))}${L('Hỗ trợ đi lại',vnd(p.dl))}
   ${L(`Phụ cấp thâm niên (${p.cong} công)${!e.start?' (chưa nhập ngày vào làm)':seniority(e.start,month,c.pcYears)?'':' (chưa đủ '+c.pcYears+' năm)'}`,vnd(p.pc))}
-  ${L(`Số lỗi vi phạm × ${vnd(c.fine)}`,inp('errors',a.errors,'0'))}${p.nodk?L(`Lỗi không đăng ký ca (tự tính, ${p.nodk} ngày)`,p.nodk+' lỗi'):''}${L('Trừ phạt',vnd(-p.fine))}
+  ${L(`Số lỗi vi phạm × ${vnd(c.fine)}`,inp('errors',a.errors,'0'))}${p.nodk?L(`Lỗi không đăng ký ca (tự tính, ${p.nodk} ngày)`,p.nodk+' lỗi'):''}${p.qr?L(`Quên chấm ra ${p.qr} lần (3 lần = 1 lỗi) <label class="mute"><input type="checkbox" id="mienqr" data-f="mienqr" data-e="${e.id}"${a.mienQR?' checked':''}> Miễn lỗi quên chấm ra tháng này</label>`,(a.mienQR?'miễn · ':'')+p.qrLoi+' lỗi'):''}${L('Trừ phạt',vnd(-p.fine))}
   ${L('Thưởng khác (quản lý xét)',inp('bonus',a.bonus,'0'))}
   ${L('Thu nhập tháng này',vnd(p.month),'sum')}
   ${L('Công nợ tháng trước',inp('debt',a.debt,'tự động: '+Math.round(p.carry)))}
@@ -409,7 +423,7 @@ function vKiosk(){
   return `<section class="card"><div class="top"><span class="name">${esc(e.name)}</span><div class="bar">${e.manager?'<button data-act="mgr">Trang quản lý</button>':''}<button data-act="logout">Thoát</button></div></div>
   <div class="bar">${btn}</div>${note?`<span class="good">${esc(note)}</span>`:''}${myTb(today)}${timeline(day.segs,c)}<span class="num">Hôm nay: ${day.segs.map(segTxt).join(' · ')||'chưa chấm'}</span><span class="mute">Ca đăng ký hôm nay: ${dkToday==='N'?'Nghỉ: '+esc(dkLy(who,today)):esc(dkTxt(dkToday))||'chưa đăng ký'}</span></section>
   ${dkForm(today)}
-  <section class="card"><h2>Công tháng ${m.slice(5)}: ${mm.cong} công · ${hm(mm.total)}</h2>${mm.days.map(d=>`<div class="ln"><span>${dmy(d.date)}</span><span class="num">${d.segs.map(segTxt).join(' · ')}</span></div>`).join('')||'<span class="mute">Chưa có lượt chấm công.</span>'}</section>
+  <section class="card"><h2>Công tháng ${m.slice(5)}: ${mm.cong} công · ${hm(mm.total)}</h2>${mm.qr?`<span class="bad">Quên chấm ra tháng này: ${mm.qr} lần (cứ 3 lần tính 1 lỗi)</span>`:''}${mm.days.map(d=>`<div class="ln"><span>${dmy(d.date)}</span><span class="num">${d.segs.map(segTxt).join(' · ')}</span></div>`).join('')||'<span class="mute">Chưa có lượt chấm công.</span>'}</section>
   <form class="card" id="req"><h2>Đơn xin sửa công</h2><div class="bar"><label>Ngày <input type="date" id="rdate" max="${today}" value="${reqDate}"></label>
   <label>Lượt <select id="ridx" data-keep><option value="">Thêm lượt còn thiếu</option>${segs.map((s,i)=>`<option value="${i}">Sửa ${segTxt(s,i)}</option>`).join('')}</select></label></div>
   <div class="bar"><label>Ca <select id="rca" data-keep><option value="1">Ca 1</option><option value="2">Ca 2</option></select></label><label>Vào đúng <input type="time" id="rin" data-keep></label><label>Ra đúng <input type="time" id="rout" data-keep></label><label><input type="checkbox" id="rdel"> Xoá lượt đã chọn</label></div>
@@ -533,7 +547,9 @@ document.addEventListener('change',ev=>{
   if(t.id==='month'){if(t.value){month=t.value}return render()}
   if(t.id==='pmonth'){pmonth=t.value;return render(true)}
   if(!f)return;
-  if(f==='nodk')editDay(e,date,day=>{day.nodk=t.checked;if(!t.checked)day.dkOk=true});
+  if(f==='qr')editDay(e,date,day=>{if(t.checked){day.qrForce=true;delete day.qrMien}else{day.qrMien=true;delete day.qrForce}});
+  else if(f==='mienqr')editAdj(e,'mienQR',t.checked?true:null);
+  else if(f==='nodk')editDay(e,date,day=>{day.nodk=t.checked;if(!t.checked)day.dkOk=true});
   else if(f==='dk')return regCa(t.dataset.d,k,t.checked,t);
   else if(f==='dkN'){const d=t.dataset.d;if(t.checked){nghiMo[d]=true;dkNote='';render(true);$('#ly-'+d)?.focus()}else{delete nghiMo[d];if(dkOf(who,d)==='N')return sendDk(d,'','');render(true)}return}
   else if(f==='in'||f==='out'||f==='ca')editDay(e,date,day=>{if(day.segs[+i])day.segs[+i][f]=f==='ca'?+t.value:t.value});
