@@ -135,7 +135,7 @@ function setup() {
   if (log.getLastRow() === 0) log.appendRow(['Thời gian', 'Nhân viên', 'Thao tác', 'Cách kho (m)', 'Sai số GPS (m)', 'Kho']);
 }
 
-function doGet() { return out({ ok: true, msg: 'Máy chủ chấm công kho đang chạy', phienban: '15-12-2026-dk' }); }
+function doGet() { return out({ ok: true, msg: 'Máy chủ chấm công kho đang chạy', phienban: '16-12-2026-nhac' }); }
 
 function doPost(e) {
   const lock = LockService.getScriptLock();
@@ -180,7 +180,7 @@ function db() {
 
 function snapshot(d, id) {
   const boss = !!d.get('emps/' + id).manager;
-  const S = { emps: {}, att: {}, adj: {}, cfg: {}, req: {}, dk: {} }, ver = {};
+  const S = { emps: {}, att: {}, adj: {}, cfg: {}, req: {}, dk: {}, tb: {} }, ver = {};
   Object.keys(d.map).forEach(key => {
     const col = key.split('/')[0], k = key.slice(col.length + 1);
     let doc = d.map[key].doc;
@@ -190,7 +190,7 @@ function snapshot(d, id) {
         doc = { name: doc.name, active: doc.active, start: doc.start };
       }
       // chỉ dữ liệu của chính mình, kể cả phiếu lương (adj)
-      if ((col === 'att' || col === 'req' || col === 'adj' || col === 'dk') && doc.emp !== id) return;
+      if ((col === 'att' || col === 'req' || col === 'adj' || col === 'dk' || col === 'tb') && doc.emp !== id) return;
     }
     S[col][k] = doc;
     ver[key] = d.map[key].ver;
@@ -299,7 +299,11 @@ function handle(q) {
     log.appendRow([
       Utilities.formatDate(now, TZ, 'dd/MM/yyyy HH:mm:ss'), me.name,
       q.type === 'out' ? 'Ra' : 'Vào ca ' + ca + (nodk ? ' (chưa đăng ký ca)' : ''), Math.round(dist), Math.round(acc), khoName]);
-    if (nodk) baoTelegram('⚠️ ' + me.name + ' vào ca lúc ' + time + ' ngày ' + date.split('-').reverse().join('/') + ' nhưng CHƯA ĐĂNG KÝ CA. Đã tính 1 lỗi không đăng ký ca.');
+    if (nodk) {
+      const msg = 'Vào ca lúc ' + time + ' ngày ' + ngay(date) + ' nhưng chưa đăng ký ca. Đã tính 1 lỗi không đăng ký ca.';
+      d.put('tb/' + id + '_' + date + '_nodk', { emp: id, date, kind: 'nodk', part: '', msg, at: now.toISOString(), seen: false });
+      baoTelegram('⚠️ ' + me.name + ': ' + msg);
+    }
     return Object.assign({ time, kho: khoName, ca, nodk }, snapshot(d, id));
   }
 
@@ -350,7 +354,7 @@ function handle(q) {
 
   if (q.action === 'put') {
     if (!me.manager) fail('Chỉ quản lý được sửa.');
-    if (!['emps', 'att', 'adj', 'cfg', 'req', 'dk'].includes(q.col) || !/^[\w-]+$/.test(q.id)) fail('Yêu cầu không hợp lệ.');
+    if (!['emps', 'att', 'adj', 'cfg', 'req', 'dk', 'tb'].includes(q.col) || !/^[\w-]+$/.test(q.id)) fail('Yêu cầu không hợp lệ.');
     const key = q.col + '/' + q.id;
     if ((d.map[key] ? d.map[key].ver : 0) !== q.ver) fail('DA_DOI');
     return { ver: d.put(key, q.doc) };
@@ -366,8 +370,12 @@ function meters(a, b, c, e) {
 
 /* ghi lại khi nhân viên đăng nhập trên một máy mới để quản lý biết */
 function mayMoi(d, id, e) {
+  const now = new Date(), day = Utilities.formatDate(now, TZ, 'yyyy-MM-dd'), t = Utilities.formatDate(now, TZ, 'HH:mm');
   const sh = SpreadsheetApp.getActive().getSheetByName('NhatKy');
-  if (sh) sh.appendRow([Utilities.formatDate(new Date(), TZ, 'dd/MM/yyyy HH:mm:ss'), e.name, 'Đăng nhập trên máy mới', '', '']);
+  if (sh) sh.appendRow([Utilities.formatDate(now, TZ, 'dd/MM/yyyy HH:mm:ss'), e.name, 'Đăng nhập trên máy mới', '', '']);
+  const msg = 'Đăng nhập trên một máy (hoặc trình duyệt) mới lúc ' + t + ' ngày ' + ngay(day) + '.';
+  d.put('tb/' + id + '_' + day + '_maymoi_' + now.getTime(), { emp: id, date: day, kind: 'maymoi', part: '', msg, at: now.toISOString(), seen: false });
+  baoTelegram('📱 ' + e.name + ': ' + msg);
 }
 
 /* ===== SAO LƯU TỰ ĐỘNG =====
@@ -429,4 +437,65 @@ function baoTelegram(text) {
     UrlFetchApp.fetch('https://api.telegram.org/bot' + TG_TOKEN + '/sendMessage', { method: 'post', contentType: 'application/json',
       payload: JSON.stringify({ chat_id: TG_CHAT, text }), muteHttpExceptions: true });
   } catch (e) { Logger.log('Không gửi được Telegram: ' + e); }
+}
+
+/* ===== NHẮC NHỞ TỰ ĐỘNG (KHO) =====
+   Chạy hàm batNhacNho MỘT lần. Cứ 15 phút máy chủ kiểm tra: ai đã đăng ký ca mà quá giờ chưa chấm vào,
+   ai quên chấm ra. Ghi vào tab Nhắc nhở trong app và gửi Telegram nhóm kho. Muốn tắt thì chạy tatNhacNho. */
+const DEF_NHAC = { S: '07:30', C: '12:30', T: '18:30' };   // giờ nhắc nếu chưa chấm vào
+const hhmm = t => { const m = /^(\d\d):(\d\d)/.exec(t || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+const ngay = s => s.split('-').reverse().join('/');
+function batNhacNho() {
+  tatNhacNho();
+  ScriptApp.newTrigger('kiemTraCa').timeBased().everyMinutes(15).create();
+  kiemTraCa();
+  Logger.log('Đã bật nhắc nhở kho, kiểm tra mỗi 15 phút.');
+}
+function tatNhacNho() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'kiemTraCa').forEach(t => ScriptApp.deleteTrigger(t));
+}
+function kiemTraCa() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) return;
+  const news = [];
+  try {
+    const d = db(), c = d.get('cfg/main') || {}, gOut = Number(c.nhacRa) || 30;
+    const now = new Date(), today = Utilities.formatDate(now, TZ, 'yyyy-MM-dd');
+    const yday = Utilities.formatDate(new Date(now.getTime() - 86400000), TZ, 'yyyy-MM-dd');
+    const nowMin = hhmm(Utilities.formatDate(now, TZ, 'HH:mm'));
+    Object.keys(d.map).filter(k => k.indexOf('emps/') === 0).forEach(k => {
+      const id = k.slice(5), e = d.map[k].doc;
+      if (e.active === false || e.manager) return;
+      const segsOf = day => ((((d.get('att/' + id + '_' + day.slice(0, 7)) || {}).days || {})[Number(day.slice(8))]) || {}).segs || [];
+      const add = (kind, part, msg, day) => {
+        const key = 'tb/' + id + '_' + day + '_' + kind + (part ? '_' + part : '');
+        if (d.get(key)) return;                        // mỗi việc chỉ nhắc một lần
+        const doc = { emp: id, date: day, kind, part: part || '', msg, at: now.toISOString(), seen: false };
+        d.put(key, doc); news.push({ e, doc });
+      };
+      const segs = segsOf(today), parts = dkOf(d, id, today).split('+').filter(p => CA_KHO[p]);
+      // đã đăng ký ca mà quá giờ chưa chấm vào
+      parts.forEach(p => {
+        const a = hhmm(CA_KHO[p][1]), b = hhmm(CA_KHO[p][2]);
+        const nh = hhmm(((c.nhacGio || {})[p]) || DEF_NHAC[p]);
+        if (nh === null || nowMin < nh) return;
+        const hit = segs.some(x => { const i = hhmm(x.in), o = x.out ? hhmm(x.out) : 1e9; return i !== null && i <= b && (o >= a || o < i); });
+        if (!hit) add('vang', p, 'Đăng ký ca ' + CA_KHO[p][0] + ' (' + CA_KHO[p][1] + '–' + CA_KHO[p][2] + ') ngày ' + ngay(today) + ' nhưng chưa chấm vào.', today);
+      });
+      // quên chấm ra
+      const open = segs.filter(x => x.in && !x.out)[0];
+      if (open) {
+        const lastEnd = Math.max.apply(null, [-1].concat(parts.map(p => hhmm(CA_KHO[p][2]))));
+        const lim = (lastEnd >= 0 ? lastEnd : hhmm(open.in) + 480) + gOut;
+        if (nowMin >= lim) add('quenra', '', 'Vào lúc ' + open.in + ' ngày ' + ngay(today) + ' nhưng chưa chấm ra.', today);
+      }
+      const yopen = segsOf(yday).filter(x => x.in && !x.out)[0];
+      if (yopen) add('quenra', '', 'Vào lúc ' + yopen.in + ' ngày ' + ngay(yday) + ' nhưng chưa chấm ra.', yday);
+    });
+    try { veDangKy(d); } catch (err) { Logger.log('Không cập nhật được sheet DangKyCa: ' + err); }   // giữ sheet đăng ký luôn mới
+  } finally {
+    lock.releaseLock();
+  }
+  if (news.length) baoTelegram('⏰ NHẮC CHẤM CÔNG KHO (' + news.length + ')\n' + news.map(x => '• ' + x.e.name + ': ' + x.doc.msg).join('\n') +
+    '\n\nNhân viên đã thấy lời nhắc khi mở app. Xem và sửa ở tab Nhắc nhở.');
 }
