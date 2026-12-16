@@ -49,7 +49,7 @@ tfoot td{font-weight:700}
 .ln.sum{border-bottom:2px solid var(--ink);font-weight:700}
 .empty{text-align:center;padding:32px 14px;align-items:center}
 #msg{background:var(--card);border:1px solid var(--bad);border-radius:8px;padding:8px 12px}
-</style></head><body>
+.daybar{position:sticky;top:0;z-index:5;background:var(--bg);padding:8px 0;border-bottom:1px solid var(--line)}.daybar .dlabel{font-weight:700;font-size:15px}</style></head><body>
 <div class="wrap">
 <header><h1>Nhóm Kinh Doanh</h1><nav id="nav"></nav></header>
 <div id="msg" role="status" hidden></div>
@@ -305,7 +305,7 @@ const attUpload=()=>{
 /* ===== quản lý: chấm công theo ngày ===== */
 function vCC(){
   const c=cfg(),list=emps(),isToday=date===ymd(new Date());
-  let h=`<div class="bar"><button data-act="day" data-v="-1" aria-label="Ngày trước">‹</button><input type="date" id="date" value="${date}"><button data-act="day" data-v="1" aria-label="Ngày sau">›</button><button data-act="today">Hôm nay</button><span class="mute">${DOW[wd(date)]}, ${dmy(date)}</span></div>`;
+  let h=`<div class="bar daybar"><button data-act="day" data-v="-1" aria-label="Ngày trước">‹</button><input type="date" id="date" value="${date}"><button data-act="day" data-v="1" aria-label="Ngày sau">›</button><button data-act="today">Hôm nay</button><b class="dlabel">${DOW[wd(date)]} ${dmy(date)}</b>${isToday?'<span class="tag good">Hôm nay</span>':'<span class="tag bad">Không phải hôm nay</span>'}</div>`;
   h+=attUpload();
   if(!list.length)return h+emptyCard();
   for(const e of list){
@@ -316,7 +316,7 @@ function vCC(){
       else if(day.segs.length<2)btn=`<button data-act="in" data-e="${e.id}">${day.segs.length?'Vào làm thêm':'Vào ca'}</button>`;
     }else if(op)btn=`<span class="tag bad">Thiếu giờ ra</span>`;
     const ed=openEdit[e.id];
-    h+=`<section class="card"><div class="top"><div><span class="name">${esc(e.name)}</span> <span class="tag mute">${LOC[e.loc]||''}</span> <label class="mute">Ca ${planSelect(`pl-${e.id}`,`data-f="plan" data-e="${e.id}" aria-label="Ca của ${esc(e.name)}"`,code)}</label></div><div class="bar">${btn}<button data-act="edit" data-e="${e.id}" aria-expanded="${!!ed}">${ed?'Đóng':'Sửa giờ'}</button></div></div>
+    h+=`<section class="card"><div class="top"><div><span class="name">${esc(e.name)}</span> <span class="tag">${DOW[wd(date)]} ${dmy(date).slice(0,5)}</span> <span class="tag mute">${LOC[e.loc]||''}</span> <label class="mute">Ca ${planSelect(`pl-${e.id}`,`data-f="plan" data-e="${e.id}" aria-label="Ca của ${esc(e.name)}"`,code)}</label></div><div class="bar">${btn}<button data-act="edit" data-e="${e.id}" aria-expanded="${!!ed}">${ed?'Đóng':'Sửa giờ'}</button></div></div>
     ${timeline(day.segs,code,c)}
     <div class="top"><span class="num">${day.segs.map(segTxt).join(' · ')||'<span class="mute">Chưa chấm</span>'}</span><span>Tổng <b class="num">${hm(r.total)}</b></span></div>`;
     if(ed){

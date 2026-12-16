@@ -50,7 +50,7 @@ tfoot td{font-weight:700}
 .empty{text-align:center;padding:32px 14px;align-items:center}
 #msg{background:var(--card);border:1px solid var(--bad);border-radius:8px;padding:8px 12px}
 .lich td{text-align:center;padding:5px}.lich select{width:8.6em}.lich .no select{color:var(--bad)}.lich .off select{color:var(--mute)}
-</style>
+.daybar{position:sticky;top:0;z-index:5;background:var(--bg);padding:8px 0;border-bottom:1px solid var(--line)}.daybar .dlabel{font-weight:700;font-size:15px}</style>
 <style>body{margin:0}</style></head><body>
 <div class="wrap">
 <header><h1>Kho Emmy Store</h1><nav id="nav"></nav></header>
@@ -206,7 +206,7 @@ const emptyCard=()=>`<div class="card empty"><h2>Chưa có nhân viên</h2><p cl
 
 function vCC(){
   const c=cfg(),list=emps(),isToday=date===ymd(new Date()),isHol=c.holidays.includes(date);
-  let h=`<div class="bar"><button data-act="day" data-v="-1" aria-label="Ngày trước">‹</button><input type="date" id="date" value="${date}"><button data-act="day" data-v="1" aria-label="Ngày sau">›</button><button data-act="today">Hôm nay</button>${isHol?`<span class="tag bad">Ngày lễ ×${c.holMult}</span>`:''}</div>`;
+  let h=`<div class="bar daybar"><button data-act="day" data-v="-1" aria-label="Ngày trước">‹</button><input type="date" id="date" value="${date}"><button data-act="day" data-v="1" aria-label="Ngày sau">›</button><button data-act="today">Hôm nay</button><b class="dlabel">${DOW[wd(date)]} ${dmy(date)}</b>${isToday?'<span class="tag good">Hôm nay</span>':'<span class="tag bad">Không phải hôm nay</span>'}${isHol?`<span class="tag bad">Ngày lễ ×${c.holMult}</span>`:''}</div>`;
   if(!list.length)return h+emptyCard();
   for(const e of list){
     const day=getDay(e.id,date),r=calcDay(day,date,c),op=day.segs.find(s=>s.in&&!s.out);
@@ -218,7 +218,7 @@ function vCC(){
       else if(day.segs.length<2)btn+=`<button class="${day.segs.length?'':'pri'}" data-act="in" data-e="${e.id}">Vào ca ${day.segs.length+1}</button>`;
     }else if(op)btn=`<span class="tag bad">Thiếu giờ ra</span>`;
     const ed=openEdit[e.id];
-    h+=`<section class="card"><div class="top"><div><span class="name">${esc(e.name)}</span> <span class="mute">${esc(e.code||'')}</span> <span class="mute">· Đăng ký: ${dkOf(e.id,date)==='N'?'<b>Nghỉ</b>: '+esc(dkLy(e.id,date)):dkOf(e.id,date)?esc(dkTxt(dkOf(e.id,date))):'<span class="bad">chưa đăng ký</span>'}</span>${day.nodk?' <span class="tag bad">Lỗi không đăng ký ca</span>':''}</div><div class="bar">${btn}<button data-act="edit" data-e="${e.id}" aria-expanded="${!!ed}">${ed?'Đóng':'Sửa giờ'}</button></div></div>
+    h+=`<section class="card"><div class="top"><div><span class="name">${esc(e.name)}</span> <span class="tag">${DOW[wd(date)]} ${dmy(date).slice(0,5)}</span> <span class="mute">${esc(e.code||'')}</span> <span class="mute">· Đăng ký: ${dkOf(e.id,date)==='N'?'<b>Nghỉ</b>: '+esc(dkLy(e.id,date)):dkOf(e.id,date)?esc(dkTxt(dkOf(e.id,date))):'<span class="bad">chưa đăng ký</span>'}</span>${day.nodk?' <span class="tag bad">Lỗi không đăng ký ca</span>':''}</div><div class="bar">${btn}<button data-act="edit" data-e="${e.id}" aria-expanded="${!!ed}">${ed?'Đóng':'Sửa giờ'}</button></div></div>
     ${timeline(day.segs,c)}
     <div class="top"><span class="num">${day.segs.map((s,i)=>`C${i+1}: ${esc(s.in||'?')}–${esc(s.out||'…')}`).join(' · ')||'<span class="mute">Chưa chấm</span>'}</span>
     <span>Tổng <b class="num">${hm(r.total)}</b>${r.ot?` · tăng ca <b class="num">${hm(r.ot)}</b>`:''} · <b>${r.cong} công</b> · <b class="num">${vnd(r.pay)}</b></span></div>`;
