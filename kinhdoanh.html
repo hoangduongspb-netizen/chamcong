@@ -71,7 +71,7 @@ const toMin=t=>{const m=/^(\d\d):(\d\d)/.exec(t||'');return m?+m[1]*60+ +m[2]:nu
 const span=s=>{const a=toMin(s.in),b=toMin(s.out);if(a===null||b===null)return null;return[a,b<a?b+1440:b]};
 function calcDay(day){
   let total=0,open=false;
-  for(const s of (day&&day.segs)||[]){const p=span(s);if(!p){if(s.in)open=true;continue}total+=p[1]-p[0]}
+  for(const s of (day&&day.segs)||[]){let p=span(s);if(p&&p[1]-p[0]>960)p=null;if(!p){if(s.in)open=true;continue}total+=p[1]-p[0]}   /* lượt dài quá 16 giờ = quên chấm ra, không tính giờ */
   return{total,open};
 }
 function calcMonth(att,month){
@@ -323,6 +323,7 @@ function vCC(){
       h+=day.segs.map((s,i)=>`<div class="seg"><span class="mute" style="width:6em">${i?'Làm thêm':'Lượt chính'}</span><label>Vào <input type="time" id="in-${e.id}-${i}" data-f="in" data-e="${e.id}" data-i="${i}" value="${esc(s.in)}"></label><label>Ra <input type="time" id="out-${e.id}-${i}" data-f="out" data-e="${e.id}" data-i="${i}" value="${esc(s.out)}"></label><button class="del" data-act="rmseg" data-e="${e.id}" data-i="${i}">Xoá</button></div>`).join('');
       if(day.segs.length<2)h+=`<div class="bar"><button data-act="addseg" data-e="${e.id}">+ Thêm lượt vào–ra</button></div>`;
     }
+    if(day.segs.some(s=>{const p=span(s);return p&&p[1]-p[0]>960}))h+=`<span class="bad">Có lượt dài quá 16 giờ (quên chấm ra) nên chưa tính giờ. Bấm Sửa giờ để nhập giờ ra đúng.</span>`;
     const spans=day.segs.map(span).filter(Boolean).sort((a,b)=>a[0]-b[0]);
     if(spans.some((p,i)=>i&&p[0]<spans[i-1][1]))h+=`<span class="bad">Hai lượt bị trùng giờ, hãy kiểm tra lại để không tính lương hai lần.</span>`;
     h+='</section>';
@@ -563,9 +564,11 @@ function vKiosk(){
   const c=cfg(),today=ymd(new Date()),yd=shift(today,-1),m=today.slice(0,7);
   const day=getDay(who,today),op=day.segs.find(s=>s.in&&!s.out),yop=getDay(who,yd).segs.some(s=>s.in&&!s.out),code=plan(who,today);
   const mm=calcMonth(S.att[who+'_'+m],m);
-  let btn=yop?`<span class="tag bad">Chưa ra ca hôm qua</span><button class="pri big" data-act="kout">Chấm ra ca hôm qua</button>`:'';
+  const early=new Date().getHours()<6,yblock=yop&&early;
+  let btn=!yop?'':early?`<span class="tag bad">Chưa ra ca hôm qua</span><button class="pri big" data-act="kout">Chấm ra ca hôm qua</button>`
+    :`<span class="tag bad">Hôm qua bạn quên chấm ra, lượt đó chưa tính giờ</span><button data-act="reqyd" data-d="${yd}">Gửi đơn sửa giờ ra</button>`;
   if(op)btn+=`<span class="tag good">Đang làm từ ${esc(op.in)}</span><button class="pri big" data-act="kout">Chấm ra</button>`;
-  else if(!yop)btn+=day.segs.length>=2?'<span class="tag">Hôm nay đã đủ 2 lượt chấm</span>'
+  else if(!yblock)btn+=day.segs.length>=2?'<span class="tag">Hôm nay đã đủ 2 lượt chấm</span>'
     :!code?'<span class="tag bad">Hôm nay bạn không có ca được phân</span><a href="#careq">Đăng ký ca làm thêm</a>'
     :`<button class="pri big" data-act="kin">${day.segs.length?'Vào làm thêm ca':'Vào ca'}</button>`;
   const wk=mon(today),segs=getDay(who,reqDate).segs,mine=reqs().filter(r=>r.emp===who).slice(0,10);
@@ -657,6 +660,7 @@ document.addEventListener('click',ev=>{
   if(act!=='rmemp')armed=null;
   if(act==='kin')return punch('in');
   if(act==='kout')return punch('out');
+  if(act==='reqyd'){reqDate=b.dataset.d;render(true);$('#req')?.scrollIntoView({block:'start'});return}
   if(act==='kreload'){note='';caNote='';return reload()}
   if(locked()&&!['logout','mgr'].includes(act))return;
   if(act==='logout'){lock();return reload()}
