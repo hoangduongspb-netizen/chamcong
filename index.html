@@ -49,7 +49,7 @@ tfoot td{font-weight:700}
 .ln.sum{border-bottom:2px solid var(--ink);font-weight:700}
 .empty{text-align:center;padding:32px 14px;align-items:center}
 #msg{background:var(--card);border:1px solid var(--bad);border-radius:8px;padding:8px 12px}
-.lich td{text-align:center;padding:5px}.lich select{width:8.6em}.lich .no select{color:var(--bad)}.lich .off select{color:var(--mute)}
+.lich td{text-align:center;padding:5px}.lich select{width:8.6em}.lich .no input{border-color:var(--bad)}.lich .off input{color:var(--mute)}
 .daybar{position:sticky;top:0;z-index:5;background:var(--bg);padding:8px 0;border-bottom:1px solid var(--line)}.daybar .dlabel{font-weight:700;font-size:15px}</style>
 <style>body{margin:0}</style></head><body>
 <div class="wrap">
@@ -58,7 +58,7 @@ tfoot td{font-weight:700}
 <main id="view" style="display:flex;flex-direction:column;gap:12px"><p class="mute">Đang tải dữ liệu…</p></main>
 </div>
 <script>
-const DEF={nhacGio:{S:'07:30',C:'12:30',T:'18:30'},nhacRa:30,base:30000,ot:35000,otFrom:'22:00',otTo:'06:00',holMult:2,minCa:4,fine:40000,pcYears:1,
+const DEF={nhacTre:30,nhacRaPhut:120,base:30000,ot:35000,otFrom:'22:00',otTo:'06:00',holMult:2,minCa:4,fine:40000,pcYears:1,
  pc:[{from:10,amt:100000},{from:15,amt:300000},{from:20,amt:500000}],
  pc3Years:3,pc3:[{from:10,amt:100000},{from:15,amt:300000},{from:20,amt:700000}],
  cc:[{from:11,amt:200000},{from:16,amt:300000},{from:24,amt:400000}],
@@ -151,7 +151,9 @@ const CA_KHO={S:['Sáng','07:00','12:00'],C:['Chiều','12:00','18:00'],T:['Tố
 const DOW=['T2','T3','T4','T5','T6','T7','CN'],wd=d=>(new Date(d+'T12:00').getDay()+6)%7;
 const dkOf=(id,d)=>((S.dk[id+'_'+d.slice(0,7)]||{}).days||{})[String(+d.slice(8))]||'';
 const dkLy=(id,d)=>((S.dk[id+'_'+d.slice(0,7)]||{}).ly||{})[String(+d.slice(8))]||'';
-const dkTxt=code=>code==='N'?'Nghỉ':code?code.split('+').map(k=>CA_KHO[k]?CA_KHO[k][0]+' '+CA_KHO[k][1].slice(0,2)+'–'+CA_KHO[k][2].slice(0,2)+'h':k).join(' + '):'';
+const isWork=code=>!!code&&code!=='N';
+const rangeOf=code=>{const m=/^(\d\d:\d\d)-(\d\d:\d\d)$/.exec(code||'');if(m)return[m[1],m[2]];const ks=(code||'').split('+').filter(k=>CA_KHO[k]);return ks.length?[CA_KHO[ks[0]][1],CA_KHO[ks[ks.length-1]][2]]:null};
+const dkTxt=code=>/^\d\d:\d\d-\d\d:\d\d$/.test(code||'')?code.replace('-','–'):code==='N'?'Nghỉ':code?code.split('+').map(k=>CA_KHO[k]?CA_KHO[k][0]+' '+CA_KHO[k][1].slice(0,2)+'–'+CA_KHO[k][2].slice(0,2)+'h':k).join(' + '):'';
 let db=null,dl=null,ready=false,tab='cc',date=ymd(new Date()),month=date.slice(0,7),sel=null,openEdit={},armed=null;
 const cfg=()=>({...DEF,...(S.cfg.main||{})});
 const emps=(all)=>Object.entries(S.emps).map(([id,e])=>({id,...e})).filter(e=>all||e.active!==false).sort((a,b)=>a.name.localeCompare(b.name,'vi'));
@@ -291,7 +293,10 @@ const BAD_LL='Tọa độ chưa đúng. Dán dạng 10.776900, 106.700900.';
 /* ===== quản lý: lịch ca đăng ký theo tuần (sửa trực tiếp được) ===== */
 const mon=d=>shift(d,-wd(d));
 let week=mon(ymd(new Date()));
-const OPTK=[['','Chưa ĐK'],['S','Sáng'],['C','Chiều'],['T','Tối'],['S+C','Sáng + Chiều'],['C+T','Chiều + Tối'],['S+T','Sáng + Tối'],['N','Nghỉ']];
+/* ô lịch: gõ '7:30-17', '07:30 - 17:00', '7h30-17h', 'N' (nghỉ) hoặc để trống */
+const parseDk=t=>{t=String(t||'').trim();if(!t)return'';if(/^(n|nghỉ|nghi)$/i.test(t))return'N';
+  const m=/^(\d{1,2})(?:[:h.](\d{2}))?h?\s*[-–]\s*(\d{1,2})(?:[:h.](\d{2}))?h?$/i.exec(t);if(!m)return null;
+  const a=+m[1],b=+(m[2]||0),c=+m[3],d=+(m[4]||0);if(a>23||c>23||b>59||d>59)return null;return pad(a)+':'+pad(b)+'-'+pad(c)+':'+pad(d)};
 function setDk(emp,d,v){
   const m=d.slice(0,7),id=emp+'_'+m,n=String(+d.slice(8)),doc=clone(S.dk[id]);
   doc.emp=emp;doc.month=m;doc.days=doc.days||{};doc.ly=doc.ly||{};
@@ -302,21 +307,20 @@ function setDk(emp,d,v){
 function vLich(){
   const list=emps().filter(e=>!e.manager),ds=[0,1,2,3,4,5,6].map(i=>shift(week,i));
   let h=`<div class="bar"><button data-act="week" data-v="-7" aria-label="Tuần trước">‹</button><label>Tuần có ngày <input type="date" id="week" value="${week}"></label><button data-act="week" data-v="7" aria-label="Tuần sau">›</button><button data-act="thisweek">Tuần này</button></div>
-  <p class="mute">${Object.values(CA_KHO).map(x=>`${x[0]} ${x[1]}–${x[2]}`).join(' · ')}. Nhân viên tự đăng ký trong app; quản lý đổi trực tiếp ở bảng dưới (không giới hạn ngày). Bảng này cũng được ghi ra sheet DangKyCa.</p>`;
+  <p class="mute">Nhân viên tự đăng ký giờ làm trong app. Quản lý sửa trực tiếp ở bảng: gõ <b>7:30-17</b>, <b>N</b> là nghỉ, xoá trống là bỏ đăng ký. Bảng này cũng được ghi ra sheet DangKyCa.</p>`;
   if(!list.length)return h+emptyCard();
-  const cell=(e,d,i)=>{const v=dkOf(e.id,d),cl=v==='N'?'off':v?'':'no',ly=v==='N'?dkLy(e.id,d):'';
-    return `<td class="${cl}"${ly?` title="${esc(ly)}"`:''}><select id="l-${e.id}-${i}" data-f="lichk" data-e="${e.id}" data-d="${d}" aria-label="${esc(e.name)} ${DOW[i]}">${OPTK.map(([k,l])=>`<option value="${k}"${k===v?' selected':''}>${l}</option>`).join('')}</select>${ly?`<br><span class="mute" style="font-size:12px">${esc(ly)}</span>`:''}</td>`};
-  const cnt=(d,k)=>list.filter(e=>dkOf(e.id,d).split('+').includes(k)).length;
+  const cell=(e,d,i)=>{const v=dkOf(e.id,d),cl=v==='N'?'off':v?'':'no',ly=v==='N'?dkLy(e.id,d):'',val=v==='N'?'Nghỉ':v?dkTxt(v):'';
+    return `<td class="${cl}"${ly?` title="${esc(ly)}"`:''}><input id="l-${e.id}-${i}" data-f="lichk" data-e="${e.id}" data-d="${d}" value="${esc(val)}" placeholder="chưa ĐK" aria-label="${esc(e.name)} ${DOW[i]}" style="width:8.2em;text-align:center">${ly?`<br><span class="mute" style="font-size:12px">${esc(ly)}</span>`:''}</td>`};
   h+=`<div class="scroll"><table class="lich"><thead><tr><th>Nhân viên</th>${ds.map((d,i)=>`<th>${DOW[i]} ${d.slice(8)}/${d.slice(5,7)}</th>`).join('')}</tr></thead><tbody>${list.map(e=>`<tr><td><b>${esc(e.name)}</b></td>${ds.map((d,i)=>cell(e,d,i)).join('')}</tr>`).join('')}</tbody>
-  <tfoot>${Object.entries(CA_KHO).map(([k,x])=>`<tr><td>Số người ca ${esc(x[0])}</td>${ds.map(d=>`<td class="num">${cnt(d,k)}</td>`).join('')}</tr>`).join('')}<tr><td>Chưa đăng ký</td>${ds.map(d=>`<td class="num bad">${list.filter(e=>!dkOf(e.id,d)).length}</td>`).join('')}</tr></tfoot></table></div>`;
+  <tfoot><tr><td>Số người đi làm</td>${ds.map(d=>`<td class="num">${list.filter(e=>isWork(dkOf(e.id,d))).length}</td>`).join('')}</tr><tr><td>Chưa đăng ký</td>${ds.map(d=>`<td class="num bad">${list.filter(e=>!dkOf(e.id,d)).length}</td>`).join('')}</tr></tfoot></table></div>`;
   return h;
 }
 /* ===== quản lý: nhắc nhở (máy chủ tự tạo mỗi 15 phút, và khi vào ca chưa đăng ký / đăng nhập máy mới) ===== */
-const KIND={vang:['Đăng ký ca, chưa chấm vào','bad'],quenra:['Quên chấm ra','bad'],nodk:['Vào ca chưa đăng ký','bad'],maymoi:['Đăng nhập máy mới','']};
+const KIND={vang:['Quá giờ, chưa chấm vào','bad'],quenra:['Quên chấm ra','bad'],nodk:['Vào ca chưa đăng ký','bad'],maymoi:['Đăng nhập máy mới','']};
 const tbList=()=>Object.entries(S.tb||{}).map(([id,x])=>({id,...x})).sort((a,b)=>b.at.localeCompare(a.at));
 function vNN(){
   const all=tbList().slice(0,100),n=all.filter(x=>!x.seen).length;
-  if(!all.length)return '<div class="card empty"><h2>Chưa có nhắc nhở nào</h2><p class="mute">Máy chủ kiểm tra mỗi 15 phút: ai đăng ký ca mà quá giờ chưa chấm vào, hoặc quên chấm ra, sẽ hiện ở đây và gửi Telegram nhóm kho.</p></div>';
+  if(!all.length)return '<div class="card empty"><h2>Chưa có nhắc nhở nào</h2><p class="mute">Máy chủ kiểm tra mỗi 15 phút: ai đăng ký giờ làm mà quá 30 phút chưa chấm vào, hoặc quên chấm ra, sẽ hiện ở đây và gửi Telegram nhóm kho.</p></div>';
   return `<div class="bar"><span class="mute">${n} nhắc nhở chưa xem</span>${n?'<button data-act="seenall">Đánh dấu đã xem hết</button>':''}</div>`+
   all.map(x=>`<section class="card"${x.seen?' style="opacity:.6"':''}><div class="top"><span class="name">${esc(S.emps[x.emp]?.name||'?')}</span><span class="tag ${(KIND[x.kind]||[])[1]||''}">${esc((KIND[x.kind]||[x.kind])[0])}</span></div><span>${esc(x.msg)}</span><div class="bar"><button data-act="day2" data-v="${esc(x.date)}">Mở ngày ${esc(dmy(x.date))}</button>${x.seen?'<span class="mute">Đã xem</span>':`<button class="pri" data-act="tbseen" data-id="${esc(x.id)}">Đã xem</button>`}</div></section>`).join('');
 }
@@ -326,8 +330,8 @@ function vCD(){
   const num=(k,l,step=1)=>`<div class="ln"><span>${l}</span><input type="number" step="${step}" id="c-${k}" data-f="cfg" data-k="${k}" value="${c[k]}"></div>`;
   const tiers=(k,l,u)=>`<div><b>${l}</b>${c[k].map((t,i)=>`<div class="ln"><span>${t.over?'Trên':'Từ'} <input type="number" id="t-${k}-${i}-from" data-f="tier" data-k="${k}" data-i="${i}" data-p="from" value="${t.from}" style="width:5em"> ${u}</span><input type="number" step="1000" id="t-${k}-${i}-amt" data-f="tier" data-k="${k}" data-i="${i}" data-p="amt" value="${t.amt}"></div>`).join('')}</div>`;
   const K=khos(c);
-  return `<section class="card"><h2>Nhắc nhở chấm công</h2><p class="mute">Máy chủ kiểm tra mỗi 15 phút (bật bằng hàm batNhacNho trong Apps Script). Nhắc khi đã đăng ký ca mà quá giờ dưới đây chưa chấm vào, hoặc quên chấm ra. Nhân viên thấy trong app, quản lý nhận ở tab Nhắc nhở và Telegram nhóm kho.</p>
-  <div class="slip"><div><b>Nhắc nếu chưa chấm vào sau</b>${Object.entries(CA_KHO).map(([k,x])=>`<div class="ln"><span>Ca ${esc(x[0])} (${esc(x[1])}–${esc(x[2])})</span><input type="time" id="nh-${k}" data-f="nhgio" data-k="${k}" value="${esc((c.nhacGio||{})[k]||'')}"></div>`).join('')}${num('nhacRa','Nhắc nếu chưa ra sau giờ hết ca (phút)',5)}</div></div></section>
+  return `<section class="card"><h2>Nhắc nhở chấm công</h2><p class="mute">Máy chủ kiểm tra mỗi 15 phút (bật bằng hàm batNhacNho trong Apps Script). Nhắc khi đã đăng ký giờ làm mà quá số phút dưới đây chưa chấm vào, hoặc quên chấm ra. Nhân viên thấy trong app, quản lý nhận ở tab Nhắc nhở và Telegram nhóm kho.</p>
+  <div class="slip"><div>${num('nhacTre','Cho chấm vào muộn tối đa (phút), quá thì nhắc',5)}${num('nhacRaPhut','Nhắc quên chấm ra sau giờ hết ca (phút)',15)}</div></div></section>
   <section class="card"><h2>Vị trí chấm công</h2><p class="mute">Nhân viên chỉ chấm được khi đứng trong bán kính của một kho dưới đây. Lấy tọa độ: mở Google Maps, nhấn giữ đúng chỗ kho, chép dòng số (ví dụ 10.776900, 106.700900) rồi dán vào ô. Dán cả link Google Maps cũng được.</p>
   ${K.length?K.map((k,i)=>`<div class="seg"><input id="kn-${i}" data-f="kho" data-i="${i}" data-p="name" value="${esc(k.name)}" aria-label="Tên kho" style="width:10em"><input id="kc-${i}" class="num" data-f="kho" data-i="${i}" data-p="coord" value="${(+k.lat).toFixed(6)}, ${(+k.lng).toFixed(6)}" aria-label="Tọa độ" style="width:15em"><label>Bán kính <input type="number" id="kr-${i}" data-f="kho" data-i="${i}" data-p="radius" value="${esc(k.radius)}" min="30" style="width:6em"> m</label><a href="https://www.google.com/maps?q=${+k.lat},${+k.lng}" target="_blank" rel="noopener">Xem bản đồ</a><button class="del" data-act="rmkho" data-i="${i}">Xoá</button></div>`).join(''):'<span class="bad">Chưa có kho nào. Nhân viên chưa chấm công được.</span>'}
   <form class="bar" id="addkho"><input id="kname" placeholder="Tên kho" required style="width:10em"><input id="kcoord" placeholder="Tọa độ, ví dụ 10.776900, 106.700900" required style="width:17em"><label>Bán kính <input type="number" id="krad" value="100" min="30" style="width:6em"> m</label><button type="button" data-act="here">Lấy chỗ tôi đang đứng</button><button class="pri">Thêm kho</button></form></section><section class="card"><div class="slip"><div><b>Đơn giá</b>${num('base','Lương cơ bản / giờ',500)}${num('ot','Lương tăng ca / giờ',500)}
@@ -385,9 +389,11 @@ function chotBar(R){
 }
 let dkNote='';
 /* đăng ký ca: từ ngày mai đến 7 ngày tới, tối đa 2 ca/ngày */
-const dkForm=today=>`<section class="card" id="dkca"><h2>Đăng ký ca làm</h2><span class="mute">Đăng ký trước ít nhất 1 ngày, tối đa 7 ngày; mỗi ngày tối đa 2 ca. Đi làm mà chưa đăng ký ca sẽ bị tính 1 lỗi.</span>
-  ${[1,2,3,4,5,6,7].map(i=>{const d=shift(today,i),code=dkOf(who,d),v=code.split('+'),off=code==='N'||nghiMo[d];
-    return `<div class="ln" style="flex-wrap:wrap"><span>${DOW[wd(d)]} ${dmy(d).slice(0,5)}</span><span class="bar">${Object.entries(CA_KHO).map(([k,x])=>`<label><input type="checkbox" id="dk-${d}-${k}" data-f="dk" data-d="${d}" data-k="${k}"${v.includes(k)?' checked':''}> ${x[0]} ${x[1].slice(0,2)}–${x[2].slice(0,2)}h</label>`).join('')}<label><input type="checkbox" id="dk-${d}-N" data-f="dkN" data-d="${d}"${off?' checked':''}> <b>Nghỉ</b></label></span>
+/* đăng ký giờ làm linh hoạt: từ ngày mai đến 7 ngày tới, nhập giờ bắt đầu và giờ hết ca */
+const dkForm=today=>`<section class="card" id="dkca"><h2>Đăng ký giờ làm</h2><span class="mute">Đăng ký trước ít nhất 1 ngày, tối đa 7 ngày: nhập giờ bắt đầu và giờ hết ca rồi bấm Lưu. Chấm vào muộn tối đa ${cfg().nhacTre} phút, quá thì bị nhắc. Đi làm mà chưa đăng ký sẽ bị tính 1 lỗi.</span>
+  ${[1,2,3,4,5,6,7].map(i=>{const d=shift(today,i),code=dkOf(who,d),r=rangeOf(code),off=code==='N'||nghiMo[d],has=isWork(code);
+    return `<div class="ln" style="flex-wrap:wrap"><span>${DOW[wd(d)]} ${dmy(d).slice(0,5)}</span><span class="bar">${off?'':`<input type="time" id="dks-${d}" data-keep value="${r?r[0]:''}" aria-label="Giờ bắt đầu"> – <input type="time" id="dke-${d}" data-keep value="${r?r[1]:''}" aria-label="Giờ hết ca"><button data-act="dkSave" data-d="${d}"${has?'':' class="pri"'}>${has?'Cập nhật':'Lưu'}</button>${has?`<button class="del" data-act="dkDel" data-d="${d}">Bỏ</button>`:''}`}<label><input type="checkbox" id="dk-${d}-N" data-f="dkN" data-d="${d}"${off?' checked':''}> <b>Nghỉ</b></label></span>
+    ${has?`<span class="good" style="width:100%">Đã đăng ký ${esc(dkTxt(code))}</span>`:''}
     ${off?`<span class="bar" style="width:100%"><input id="ly-${d}" data-keep placeholder="Lý do nghỉ (bắt buộc)" maxlength="150" value="${esc(dkLy(who,d))}" style="flex:1"><button data-act="dkN" data-d="${d}">${code==='N'?'Cập nhật lý do':'Lưu nghỉ'}</button></span>`:''}</div>`}).join('')}
   ${dkNote?`<span class="${dkNote.startsWith('Đã lưu')?'good':'bad'}">${esc(dkNote)}</span>`:''}</section>`;
 let nghiMo={};
@@ -418,7 +424,7 @@ function vKiosk(){
   const dkToday=dkOf(who,today);
   btn+=op?`<span class="tag good">Đang làm ca ${day.segs.indexOf(op)+1} từ ${esc(op.in)}</span><button class="pri big" data-act="kout" data-d="${today}">Chấm ra</button>`
     :day.segs.length>=2?'<span class="tag">Hôm nay đã đủ 2 ca</span>'
-    :`<button class="pri big" data-act="kin">Vào ca ${day.segs.length+1}</button>${!/[SCT]/.test(dkToday)&&!day.nodk?`<span class="tag bad">${dkToday==='N'?'Hôm nay bạn đăng ký nghỉ':'Hôm nay bạn chưa đăng ký ca'}, vào ca sẽ bị tính 1 lỗi</span>`:''}`;
+    :`<button class="pri big" data-act="kin">Vào ca ${day.segs.length+1}</button>${!isWork(dkToday)&&!day.nodk?`<span class="tag bad">${dkToday==='N'?'Hôm nay bạn đăng ký nghỉ':'Hôm nay bạn chưa đăng ký ca'}, vào ca sẽ bị tính 1 lỗi</span>`:''}`;
   const segs=getDay(who,reqDate).segs,mine=reqs().filter(r=>r.emp===who).slice(0,10);
   return `<section class="card"><div class="top"><span class="name">${esc(e.name)}</span><div class="bar">${e.manager?'<button data-act="mgr">Trang quản lý</button>':''}<button data-act="logout">Thoát</button></div></div>
   <div class="bar">${btn}</div>${note?`<span class="good">${esc(note)}</span>`:''}${myTb(today)}${timeline(day.segs,c)}<span class="num">Hôm nay: ${day.segs.map(segTxt).join(' · ')||'chưa chấm'}</span><span class="mute">Ca đăng ký hôm nay: ${dkToday==='N'?'Nghỉ: '+esc(dkLy(who,today)):esc(dkTxt(dkToday))||'chưa đăng ký'}</span></section>
@@ -501,6 +507,8 @@ document.addEventListener('click',ev=>{
   const{act,v,e,d,ca,i}=b.dataset;
   if(act!=='rmemp')armed=null;
   if(act==='kin')return punch('in');
+  if(act==='dkSave'){const d=b.dataset.d,a=$('#dks-'+d)?.value,e2=$('#dke-'+d)?.value;if(!a||!e2){dkNote='Nhập đủ giờ bắt đầu và giờ hết ca.';return render(true)}if(a===e2){dkNote='Giờ hết ca phải khác giờ bắt đầu.';return render(true)}delete nghiMo[d];return sendDk(d,a+'-'+e2,'')}
+  if(act==='dkDel'){return sendDk(b.dataset.d,'','')}
   if(act==='dkN'){const d=b.dataset.d,ly=($('#ly-'+d)?.value||'').trim();if(!ly){dkNote='Hãy ghi lý do nghỉ.';return render(true)}return sendDk(d,'N',ly)}
   if(act==='kout')return punch('out');
   if(act==='reqyd'){reqDate=b.dataset.d;render(true);$('#req')?.scrollIntoView({block:'start'});return}
@@ -565,7 +573,7 @@ document.addEventListener('change',ev=>{
     else{if(!(+t.value>=30))return say('Bán kính tối thiểu 30m.');x.radius=+t.value}
     say('');save('cfg','main',setKhos(c,K));
   }
-  else if(f==='lichk')setDk(e,t.dataset.d,t.value);
+  else if(f==='lichk'){const v=parseDk(t.value);if(v===null)return say('Giờ chưa đúng. Gõ dạng 7:30-17 hoặc N (nghỉ).');say('');setDk(e,t.dataset.d,v)}
   else if(f==='nhgio'){if(t.value){const c=clone(cfg());c.nhacGio={...(c.nhacGio||{}),[k]:t.value};save('cfg','main',c)}}
   else if(f==='cfg'){if(t.value!=='')save('cfg','main',{...cfg(),[k]:Math.max(0,+t.value)})}
   else if(f==='cfgt'){if(t.value)save('cfg','main',{...cfg(),[k]:t.value})}
