@@ -50,6 +50,9 @@ tfoot td{font-weight:700}
 .empty{text-align:center;padding:32px 14px;align-items:center}
 #msg{background:var(--card);border:1px solid var(--bad);border-radius:8px;padding:8px 12px}
 .lich td{text-align:center;padding:5px}.lich select{width:8.6em}.lich .no input{border-color:var(--bad)}.lich .off input{color:var(--mute)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.kpis .card{gap:2px}.kpis b{font:600 20px var(--m)}
+.meter{display:block;height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:3px}.meter i{display:block;height:100%;background:var(--work)}
+th button{border:0;background:none;padding:0;color:inherit}th button[aria-pressed=true]{color:var(--ink);font-weight:700}
 .daybar{position:sticky;top:0;z-index:5;background:var(--bg);padding:8px 0;border-bottom:1px solid var(--line)}.daybar .dlabel{font-weight:700;font-size:15px}</style>
 <style>body{margin:0}</style></head><body>
 <div class="wrap">
@@ -280,6 +283,52 @@ function vBL(){
   <div><b>Chi tiết ngày công</b>${p.days.map(d=>L(`${pad(d.d)}/${month.slice(5)}${d.hol?' <span class="tag bad">lễ</span>':''} · ${hm(d.total)} · ${d.cong} công`,vnd(d.pay))).join('')||'<p class="mute">Tháng này chưa có lượt chấm công.</p>'}</div></div></section>`;
   return h;
 }
+/* ===== quản lý: báo cáo số liệu nhóm kho ===== */
+let bcSort='gio',bcSel=null;
+const trStr=v=>(v/1e6).toLocaleString('vi-VN',{maximumFractionDigits:1})+'tr';
+function bcStat(id,m,c){
+  const today=ymd(new Date()),p=payroll(id,m,S.att,S.adj,c),n=new Date(+m.slice(0,4),+m.slice(5),0).getDate();let co=0,vang=0,tre=0;
+  for(let i=1;i<=n;i++){
+    const d=m+'-'+pad(i);if(d>today)break;
+    const code=dkOf(id,d),g=isWork(code)?rangeOf(code):null;if(!g)continue;
+    const f=getDay(id,d).segs.map(s=>toMin(s.in)).filter(x=>x!==null);
+    if(!f.length){if(d<today){co++;vang++}continue}      /* hôm nay chưa hết ngày nên chưa tính vắng */
+    co++;if(Math.min(...f)>toMin(g[0])+c.nhacTre)tre++;
+  }
+  return{p,gio:p.total,cong:p.cong,ot:p.ot,ngay:p.days.length,co,vang,tre,nodk:p.nodk,qr:p.qr,income:p.month,tb:p.total?p.month/(p.total/60):0};
+}
+const bcCfg=()=>({...cfg(),starts:Object.fromEntries(Object.entries(S.emps).map(([k,v])=>[k,v.start]))});
+const bcRows=m=>{const c=bcCfg();return emps(true).filter(e=>!e.manager).map(e=>({e,...bcStat(e.id,m,c)})).filter(x=>x.e.active!==false||x.gio)};
+const BC=[['gio','Giờ làm',x=>hm(x.gio)],['cong','Công',x=>x.cong],['ot','Tăng ca',x=>hm(x.ot)],['ngay','Ngày có chấm',x=>x.ngay],['vang','Vắng / ngày đăng ký',x=>x.co?x.vang+' / '+x.co:'–'],
+  ['tre','Đi muộn',x=>x.tre],['nodk','Không đăng ký ca',x=>x.nodk],['qr','Quên chấm ra',x=>x.qr],['income','Thu nhập',x=>vnd(x.income)],['tb','Thu nhập / giờ',x=>x.tb?vnd(x.tb):'–']];
+const bcSorted=()=>bcRows(month).sort((a,b)=>b[bcSort]-a[bcSort]||a.e.name.localeCompare(b.e.name,'vi'));
+function vBC(){
+  const c=bcCfg(),R=bcSorted(),sum=(L,k)=>L.reduce((t,x)=>t+x[k],0),today=ymd(new Date()),tm=shift(today,1),yd=shift(today,-1),pm=prevMonth(month),mt=m=>m.slice(5)+'/'+m.slice(0,4);
+  let h=`<div class="bar"><button data-act="bcm" data-v="-1" aria-label="Tháng trước">‹</button><label>Tháng <input type="month" id="month" value="${month}"></label><button data-act="bcm" data-v="1" aria-label="Tháng sau">›</button><button data-act="bccsv">Chép báo cáo (dán vào Excel)</button></div>`;
+  if(!R.length)return h+emptyCard();
+  const G=sum(R,'gio'),pg=sum(bcRows(pm),'gio'),inc=sum(R,'income'),va=sum(R,'vang'),co=sum(R,'co');
+  const T=(l,v,n)=>`<div class="card"><span class="mute">${l}</span><b>${v}</b><span class="mute">${n||'&nbsp;'}</span></div>`;
+  h+=`<div class="kpis">${T('Tổng giờ làm',hm(G),pg?`tháng ${mt(pm)}: ${hm(pg)}`:'')}${T('Tổng công',sum(R,'cong'),R.filter(x=>x.gio).length+' / '+R.length+' người có chấm')}${T('Giờ tăng ca',hm(sum(R,'ot')),'từ '+c.otFrom+' đến '+c.otTo)}${T('Vắng',va+' / '+co,'ngày đã đăng ký')}${T('Đi muộn',sum(R,'tre')+' lần','quá '+c.nhacTre+' phút')}${T('Tổng thu nhập nhân viên',trStr(inc),G?vnd(inc/(G/60))+' / giờ':'')}</div>`;
+  /* hôm nay */
+  const N=l=>l.map(e=>esc(e.name)).join(', ')||'không có',E=emps().filter(e=>!e.manager),mo=(e,d)=>getDay(e.id,d).segs.some(s=>s.in&&!s.out);
+  const op=e=>mo(e,today)||(new Date().getHours()<6&&mo(e,yd)),now=toMin(nowT());
+  const late=E.filter(e=>{const k=dkOf(e.id,today),g=isWork(k)?rangeOf(k):null;return g&&!getDay(e.id,today).segs.length&&now>toMin(g[0])+c.nhacTre});
+  h+=`<section class="card"><h2>Hôm nay ${dmy(today)}</h2><span><b class="good">Đang làm:</b> ${N(E.filter(op))}</span><span><b>Đã chấm ra:</b> ${N(E.filter(e=>getDay(e.id,today).segs.length&&!op(e)))}</span><span><b class="bad">Quá giờ vào ca, chưa chấm:</b> ${N(late)}</span><span><b>Đăng ký nghỉ:</b> ${N(E.filter(e=>dkOf(e.id,today)==='N'))}</span><span><b class="bad">Chưa đăng ký ca ngày mai (${dmy(tm).slice(0,5)}):</b> ${N(E.filter(e=>!dkOf(e.id,tm)))}</span></section>`;
+  const mx=Math.max(1,...R.map(x=>x.gio)),bad=['vang','tre','nodk','qr'];
+  h+=`<div class="scroll"><table><thead><tr><th>Nhân viên</th>${BC.map(([k,l])=>`<th${bcSort===k?' aria-sort="descending"':''}><button data-act="bcs" data-v="${k}" aria-pressed="${bcSort===k}">${l}${bcSort===k?' ↓':''}</button></th>`).join('')}</tr></thead>
+  <tbody>${R.map(x=>`<tr><td><button data-act="bcp" data-e="${x.e.id}">${esc(x.e.name)}</button></td>${BC.map(([k,,f])=>`<td class="num${bad.includes(k)&&x[k]?' bad':''}">${f(x)}${k==='gio'?`<span class="meter"><i style="width:${(x.gio/mx*100).toFixed(1)}%"></i></span>`:''}</td>`).join('')}</tr>`).join('')}</tbody>
+  <tfoot><tr><td>Cả kho</td>${[hm(G),sum(R,'cong'),hm(sum(R,'ot')),sum(R,'ngay'),va+' / '+co,sum(R,'tre'),sum(R,'nodk'),sum(R,'qr'),vnd(inc),G?vnd(inc/(G/60)):'–'].map(v=>`<td class="num">${v}</td>`).join('')}</tr></tfoot></table></div>
+  <p class="mute">Bấm tên cột để xếp hạng, bấm tên nhân viên để xem 6 tháng gần nhất. Vắng và đi muộn chỉ tính những ngày nhân viên đã đăng ký giờ làm.</p>`;
+  const x=R.find(x=>x.e.id===bcSel);
+  if(x){let m=month;const L=[];for(let i=0;i<6;i++){L.push([m,bcStat(x.e.id,m,c)]);m=prevMonth(m)}
+    h+=`<section class="card" id="bcp"><h2>${esc(x.e.name)} · 6 tháng gần nhất</h2><div class="scroll"><table><thead><tr><th>Tháng</th>${BC.map(b=>`<th>${b[1]}</th>`).join('')}</tr></thead><tbody>${L.map(([m,t])=>`<tr><td>${mt(m)}</td>${BC.map(b=>`<td class="num">${b[2](t)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`}
+  return h;
+}
+async function copyBC(){
+  const g=v=>Math.round(v/60*100)/100,t=[['Nhân viên','Giờ làm','Công','Giờ tăng ca','Ngày có chấm','Ngày đăng ký','Vắng','Đi muộn','Không đăng ký ca','Quên chấm ra','Thu nhập'],...bcSorted().map(x=>[x.e.name,g(x.gio),x.cong,g(x.ot),x.ngay,x.co,x.vang,x.tre,x.nodk,x.qr,x.income])].map(r=>r.join('\t')).join('\n');
+  try{await navigator.clipboard.writeText(t);say('Đã chép báo cáo. Mở Excel hoặc Google Sheets rồi dán (Ctrl+V).')}
+  catch(e){say('Trình duyệt chặn chép. Hãy bôi đen bảng rồi chép tay.')}
+}
 function vNV(){
   return `<form class="bar card" id="add" style="flex-direction:row"><input id="nname" placeholder="Họ và tên" required><input id="ncode" placeholder="Mã / vị trí (không bắt buộc)"><label>Ngày vào làm <input type="date" id="nstart"></label><button class="pri">Thêm nhân viên</button></form>`+
   emps(true).map(e=>`<section class="card"><div class="top"><div class="bar"><input id="name-${e.id}" data-f="name" data-e="${e.id}" value="${esc(e.name)}" aria-label="Họ tên"><input id="code-${e.id}" data-f="code" data-e="${e.id}" value="${esc(e.code||'')}" aria-label="Mã"><label>PIN <input id="pin-${e.id}" data-f="pin" data-e="${e.id}" value="${esc(e.pin||'')}" inputmode="numeric" style="width:7em"></label>${e.manager?'<span class="tag good">Quản lý</span>':''}<label>Vào làm <input type="date" id="start-${e.id}" data-f="start" data-e="${e.id}" value="${esc(e.start||'')}"></label></div>
@@ -330,7 +379,7 @@ function vCD(){
   const num=(k,l,step=1)=>`<div class="ln"><span>${l}</span><input type="number" step="${step}" id="c-${k}" data-f="cfg" data-k="${k}" value="${c[k]}"></div>`;
   const tiers=(k,l,u)=>`<div><b>${l}</b>${c[k].map((t,i)=>`<div class="ln"><span>${t.over?'Trên':'Từ'} <input type="number" id="t-${k}-${i}-from" data-f="tier" data-k="${k}" data-i="${i}" data-p="from" value="${t.from}" style="width:5em"> ${u}</span><input type="number" step="1000" id="t-${k}-${i}-amt" data-f="tier" data-k="${k}" data-i="${i}" data-p="amt" value="${t.amt}"></div>`).join('')}</div>`;
   const K=khos(c);
-  return `<section class="card"><h2>Nhắc nhở chấm công</h2><p class="mute">Máy chủ kiểm tra mỗi 15 phút (bật bằng hàm batNhacNho trong Apps Script). Nhắc khi đã đăng ký giờ làm mà quá số phút dưới đây chưa chấm vào, hoặc quên chấm ra. Nhân viên thấy trong app, quản lý nhận ở tab Nhắc nhở và Telegram nhóm kho.</p>
+  return `${pinForm()}<section class="card"><h2>Nhắc nhở chấm công</h2><p class="mute">Máy chủ kiểm tra mỗi 15 phút (bật bằng hàm batNhacNho trong Apps Script). Nhắc khi đã đăng ký giờ làm mà quá số phút dưới đây chưa chấm vào, hoặc quên chấm ra. Nhân viên thấy trong app, quản lý nhận ở tab Nhắc nhở và Telegram nhóm kho.</p>
   <div class="slip"><div>${num('nhacTre','Cho chấm vào muộn tối đa (phút), quá thì nhắc',5)}${num('nhacRaPhut','Nhắc quên chấm ra sau giờ hết ca (phút)',15)}</div></div></section>
   <section class="card"><h2>Vị trí chấm công</h2><p class="mute">Nhân viên chỉ chấm được khi đứng trong bán kính của một kho dưới đây. Lấy tọa độ: mở Google Maps, nhấn giữ đúng chỗ kho, chép dòng số (ví dụ 10.776900, 106.700900) rồi dán vào ô. Dán cả link Google Maps cũng được.</p>
   ${K.length?K.map((k,i)=>`<div class="seg"><input id="kn-${i}" data-f="kho" data-i="${i}" data-p="name" value="${esc(k.name)}" aria-label="Tên kho" style="width:10em"><input id="kc-${i}" class="num" data-f="kho" data-i="${i}" data-p="coord" value="${(+k.lat).toFixed(6)}, ${(+k.lng).toFixed(6)}" aria-label="Tọa độ" style="width:15em"><label>Bán kính <input type="number" id="kr-${i}" data-f="kho" data-i="${i}" data-p="radius" value="${esc(k.radius)}" min="30" style="width:6em"> m</label><a href="https://www.google.com/maps?q=${+k.lat},${+k.lng}" target="_blank" rel="noopener">Xem bản đồ</a><button class="del" data-act="rmkho" data-i="${i}">Xoá</button></div>`).join(''):'<span class="bad">Chưa có kho nào. Nhân viên chưa chấm công được.</span>'}
@@ -457,7 +506,7 @@ function decide(id,ok){
 async function login(){
   if(working)return;working=true;
   const id=$('#lname').value,pin=$('#pin').value;$('#pin').value='';
-  try{const r=await api('login',{id,pin,device});token=r.token;apply(r);who=id;note='';reqDate=ymd(new Date());say('')}
+  try{const r=await api('login',{id,pin,device});token=r.token;apply(r);who=id;mgr=!!r.boss;tab='bc';note='';reqDate=ymd(new Date());say('')}
   catch(e){fault(e)}
   working=false;document.activeElement.blur();render(true);
 }
@@ -476,7 +525,7 @@ async function sendReq(){
   }
   document.activeElement.blur();render(true);
 }
-const lock=()=>{pinNote='';pmonth='';token='';mgr=false;who=null;note='';tab='cc';openEdit={};sel=null;S.att={};S.adj={};S.req={};S.cfg={};S.emps={};S.dk={};S.tb={};dkNote='';nghiMo={}};
+const lock=()=>{pinNote='';pmonth='';token='';mgr=false;who=null;note='';tab='bc';bcSel=null;openEdit={};sel=null;S.att={};S.adj={};S.req={};S.cfg={};S.emps={};S.dk={};S.tb={};dkNote='';nghiMo={}};
 let down=false,pending=false;
 const typing=()=>{const a=document.activeElement;return a&&$('#view').contains(a)&&a.matches('input:not([type=checkbox])')};
 function render(force){
@@ -487,8 +536,8 @@ function render(force){
   const keep={};for(const x of document.querySelectorAll('[data-keep],#nname,#ncode,#nstart,#nh,#kname,#kcoord,#krad,#opin,#npin,#npin2'))keep[x.id]=x.value;
   const sx=$('.scroll')?.scrollLeft;
   const unseen=Object.values(S.tb||{}).filter(x=>!x.seen).length,lk=locked(),wait=reqs().filter(r=>r.status==='cho').length;
-  $('#nav').innerHTML=lk?'':[['cc','Chấm công'],['lich','Lịch ca'],['nn','Nhắc nhở'+(unseen?' ('+unseen+')':'')],['don','Đơn sửa công'+(wait?' ('+wait+')':'')],['bl','Bảng lương'],['nv','Nhân viên'],['cd','Cài đặt']].map(([k,l])=>`<button data-act="tab" data-v="${k}"${tab===k?' aria-current="page"':''}>${l}</button>`).join('')+(mgr?'<button data-act="reload">Tải lại</button><button data-act="me">Trang của tôi</button><button data-act="lock">Khoá</button>':'');
-  $('#view').innerHTML=lk?vKiosk():{lich:vLich,nn:vNN,cc:vCC,don:vDon,bl:vBL,nv:vNV,cd:vCD}[tab]();
+  $('#nav').innerHTML=lk?'':[['bc','Báo cáo'],['cc','Chấm công'],['lich','Lịch ca'],['nn','Nhắc nhở'+(unseen?' ('+unseen+')':'')],['don','Đơn sửa công'+(wait?' ('+wait+')':'')],['bl','Bảng lương'],['nv','Nhân viên'],['cd','Cài đặt']].map(([k,l])=>`<button data-act="tab" data-v="${k}"${tab===k?' aria-current="page"':''}>${l}</button>`).join('')+(mgr?'<button data-act="reload">Tải lại</button><button data-act="lock">Khoá</button>':'');
+  $('#view').innerHTML=lk?vKiosk():{bc:vBC,lich:vLich,nn:vNN,cc:vCC,don:vDon,bl:vBL,nv:vNV,cd:vCD}[tab]();
   for(const k in keep)if(keep[k]&&$('#'+k))$('#'+k).value=keep[k];
   if(sx&&$('.scroll'))$('.scroll').scrollLeft=sx;
   if(id&&document.getElementById(id))document.getElementById(id).focus({preventScroll:true});
@@ -518,10 +567,13 @@ document.addEventListener('click',ev=>{
   if(act==='unbind'){const x={...S.emps[e]};delete x.device;delete x.devices;say('Đã gỡ các máy của '+(x.name||'')+'. Lần đăng nhập tới sẽ gắn máy mới.');return save('emps',e,x)}
   if(act==='ok'||act==='no')return decide(b.dataset.id,act==='ok');
   if(act==='logout'){lock();return reload()}
-  else if(act==='mgr'){reload();if(S.emps[who]?.manager){mgr=true;note='';tab='cc'}}
+  else if(act==='mgr'){reload();if(S.emps[who]?.manager){mgr=true;note='';tab='bc'}}
   else if(act==='lock'){lock();return reload()}
   else if(act==='reload')return reload();
-  else if(act==='me'){mgr=false;note=''}
+  else if(act==='bcm'){const x=new Date(+month.slice(0,4),+month.slice(5)-1+ +v,1);month=x.getFullYear()+'-'+pad(x.getMonth()+1)}
+  else if(act==='bcs')bcSort=v;
+  else if(act==='bcp'){bcSel=bcSel===e?null:e;render(true);$('#bcp')?.scrollIntoView({block:'nearest'});return}
+  else if(act==='bccsv')return copyBC();
   else if(act==='tab')tab=v;
   else if(act==='week')week=shift(week,+v);
   else if(act==='thisweek')week=mon(ymd(new Date()));
