@@ -49,6 +49,9 @@ tfoot td{font-weight:700}
 .ln.sum{border-bottom:2px solid var(--ink);font-weight:700}
 .empty{text-align:center;padding:32px 14px;align-items:center}
 #msg{background:var(--card);border:1px solid var(--bad);border-radius:8px;padding:8px 12px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.kpis .card{gap:2px}.kpis b{font:600 20px var(--m)}
+.meter{display:block;height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:3px}.meter i{display:block;height:100%;background:var(--work)}
+th button{border:0;background:none;padding:0;color:inherit}th button[aria-pressed=true]{color:var(--ink);font-weight:700}
 .daybar{position:sticky;top:0;z-index:5;background:var(--bg);padding:8px 0;border-bottom:1px solid var(--line)}.daybar .dlabel{font-weight:700;font-size:15px}</style></head><body>
 <div class="wrap">
 <header><h1>Nhóm Kinh Doanh</h1><nav id="nav"></nav></header>
@@ -432,6 +435,52 @@ function vLich(){
   return h;
 }
 
+/* ===== quản lý: báo cáo số liệu nhóm kinh doanh ===== */
+let bcSort='ds',bcSel=null;
+const TRE=15;   /* vào trễ quá số phút này so với giờ ca đầu tiên thì tính 1 lần đi muộn */
+const trStr=v=>(v/1e6).toLocaleString('vi-VN',{maximumFractionDigits:1})+'tr';
+function bcStat(id,m,c){
+  const today=ymd(new Date()),p=payroll(id,m,c),a=S.adj[id+'_'+m]||{};let co=0,vang=0,tre=0;
+  for(let i=1;i<=daysIn(m);i++){
+    const d=m+'-'+pad(i);if(d>today)break;
+    const ks=plan(id,d).split('+').filter(k=>c.shifts[k]);if(!ks.length)continue;
+    const f=getDay(id,d).segs.map(s=>toMin(s.in)).filter(x=>x!==null);
+    if(!f.length){if(d<today){co++;vang++}continue}      /* hôm nay chưa hết ngày nên chưa tính vắng */
+    co++;if(Math.min(...f)>Math.min(...ks.map(k=>toMin(c.shifts[k][1])))+TRE)tre++;
+  }
+  return{p,ds:p.ds,coDS:a.ds!=null,H:p.H,ngay:p.days.length,co,vang,tre,qr:p.qr,open:p.open,income:p.income,dsh:p.H?p.ds/p.H:0,tl:p.ds?p.income/p.ds*100:0};
+}
+const bcRows=m=>{const c=cfg();return emps(true).filter(e=>!e.manager).map(e=>({e,...bcStat(e.id,m,c)})).filter(x=>x.e.active!==false||x.H||x.ds)};
+const BC=[['ds','Doanh số',x=>x.coDS?trStr(x.ds):'chưa nhập'],['H','Giờ làm',x=>hm(x.H*60)],['ngay','Ngày có chấm',x=>x.ngay],['dsh','Doanh số / giờ',x=>x.dsh?vnd(x.dsh):'–'],
+  ['vang','Vắng / ngày có ca',x=>x.co?x.vang+' / '+x.co:'–'],['tre','Đi muộn',x=>x.tre],['qr','Quên chấm ra',x=>x.qr],['income','Thu nhập',x=>vnd(x.income)],['tl','Thu nhập / DS',x=>x.tl?x.tl.toFixed(1).replace('.',',')+'%':'–']];
+const bcSorted=()=>bcRows(month).sort((a,b)=>b[bcSort]-a[bcSort]||a.e.name.localeCompare(b.e.name,'vi'));
+function vBC(){
+  const c=cfg(),R=bcSorted(),sum=(L,k)=>L.reduce((t,x)=>t+x[k],0),today=ymd(new Date()),pm=prevMonth(month),mt=m=>m.slice(5)+'/'+m.slice(0,4);
+  let h=`<div class="bar"><button data-act="bcm" data-v="-1" aria-label="Tháng trước">‹</button><label>Tháng <input type="month" id="month" value="${month}"></label><button data-act="bcm" data-v="1" aria-label="Tháng sau">›</button><button data-act="bccsv">Chép báo cáo (dán vào Excel)</button></div>`;
+  if(!R.length)return h+emptyCard();
+  const ds=sum(R,'ds'),pds=sum(bcRows(pm),'ds'),H=sum(R,'H'),inc=sum(R,'income'),kp=R.filter(x=>x.p.kpi).length,co=sum(R,'co'),va=sum(R,'vang'),no=R.filter(x=>!x.coDS).length;
+  const T=(l,v,n)=>`<div class="card"><span class="mute">${l}</span><b>${v}</b><span class="mute">${n||'&nbsp;'}</span></div>`;
+  h+=`<div class="kpis">${T('Tổng doanh số',trStr(ds),pds?`tháng ${mt(pm)}: ${trStr(pds)}`:'')}${T('Đạt KPI '+c.kpi+'tr',kp+' / '+R.length+' người',no?no+' người chưa nhập doanh số':'')}${T('Tổng giờ làm',hm(H*60),H?vnd(ds/H)+' doanh số / giờ':'')}${T('Vắng',va+' / '+co,'ngày có ca đã qua')}${T('Đi muộn',sum(R,'tre')+' lần','quá '+TRE+' phút')}${T('Tổng thu nhập nhân viên',trStr(inc),ds?(inc/ds*100).toFixed(1).replace('.',',')+'% doanh số':'')}</div>`;
+  /* hôm nay */
+  const N=l=>l.map(e=>esc(e.name)).join(', ')||'không có',E=emps().filter(e=>!e.manager),op=e=>getDay(e.id,today).segs.some(s=>s.in&&!s.out);
+  const now=toMin(nowT()),late=E.filter(e=>{const k=plan(e.id,today).split('+').filter(k=>c.shifts[k]);return k.length&&!getDay(e.id,today).segs.length&&now>Math.min(...k.map(x=>toMin(c.shifts[x][1])))+TRE});
+  h+=`<section class="card"><h2>Hôm nay ${dmy(today)}</h2><span><b class="good">Đang làm:</b> ${N(E.filter(op))}</span><span><b>Đã chấm ra:</b> ${N(E.filter(e=>getDay(e.id,today).segs.length&&!op(e)))}</span><span><b class="bad">Quá giờ vào ca, chưa chấm:</b> ${N(late)}</span></section>`;
+  const mx=Math.max(c.kpi*1e6,...R.map(x=>x.ds));
+  h+=`<div class="scroll"><table><thead><tr><th>Nhân viên</th>${BC.map(([k,l])=>`<th${bcSort===k?' aria-sort="descending"':''}><button data-act="bcs" data-v="${k}" aria-pressed="${bcSort===k}">${l}${bcSort===k?' ↓':''}</button></th>`).join('')}</tr></thead>
+  <tbody>${R.map(x=>`<tr><td><button data-act="bcp" data-e="${x.e.id}">${esc(x.e.name)}</button></td>${BC.map(([k,,f])=>`<td class="num${(k==='vang'||k==='tre'||k==='qr')&&x[k]?' bad':''}">${f(x)}${k==='ds'?`${x.p.kpi?' <span class="tag good">KPI</span>':''}<span class="meter"><i style="width:${(x.ds/mx*100).toFixed(1)}%"></i></span>`:''}</td>`).join('')}</tr>`).join('')}</tbody>
+  <tfoot><tr><td>Cả nhóm</td>${[trStr(ds),hm(H*60),sum(R,'ngay'),H?vnd(ds/H):'–',va+' / '+co,sum(R,'tre'),sum(R,'qr'),vnd(inc),ds?(inc/ds*100).toFixed(1).replace('.',',')+'%':'–'].map(v=>`<td class="num">${v}</td>`).join('')}</tr></tfoot></table></div>
+  <p class="mute">Bấm tên cột để xếp hạng, bấm tên nhân viên để xem 6 tháng gần nhất. Doanh số lấy từ số nhập ở tab Doanh số & lương. Vắng và đi muộn chỉ tính những ngày có ca trong lịch.</p>`;
+  const x=R.find(x=>x.e.id===bcSel);
+  if(x){let m=month;const L=[];for(let i=0;i<6;i++){L.push([m,bcStat(x.e.id,m,c)]);m=prevMonth(m)}
+    h+=`<section class="card" id="bcp"><h2>${esc(x.e.name)} · 6 tháng gần nhất</h2><div class="scroll"><table><thead><tr><th>Tháng</th>${BC.map(b=>`<th>${b[1]}</th>`).join('')}</tr></thead><tbody>${L.map(([m,s])=>`<tr><td>${mt(m)}</td>${BC.map(b=>`<td class="num">${b[2](s)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`}
+  return h;
+}
+async function copyBC(){
+  const t=[['Nhân viên','Nơi làm','Doanh số','Đạt KPI','Giờ làm','Ngày có chấm','Doanh số / giờ','Ngày có ca','Vắng','Đi muộn','Quên chấm ra','Thu nhập'],...bcSorted().map(x=>[x.e.name,LOC[x.e.loc]||'',x.coDS?x.ds:'',x.p.kpi?'Có':'Không',Math.round(x.H*100)/100,x.ngay,Math.round(x.dsh),x.co,x.vang,x.tre,x.qr,x.income])].map(r=>r.join('\t')).join('\n');
+  try{await navigator.clipboard.writeText(t);say('Đã chép báo cáo. Mở Excel hoặc Google Sheets rồi dán (Ctrl+V).')}
+  catch(e){say('Trình duyệt chặn chép. Hãy bôi đen bảng rồi chép tay.')}
+}
+
 /* ===== quản lý: doanh số & bảng lương ===== */
 const rows=()=>{const c=cfg();return emps(true).filter(e=>!e.manager||S.att[e.id+'_'+month]).map(e=>({e,p:payroll(e.id,month,c)})).filter(x=>x.e.active!==false||x.p.total||x.p.ds||x.p.carry)};
 const COLS=[['Tổng giờ',p=>+p.H.toFixed(2)],['Lương cơ bản',p=>p.cb,1],['Thêm lương lễ',p=>p.le,1],['Doanh số',p=>p.ds,1],['Thưởng % DS',p=>p.hh,1],['Thưởng TOP',p=>p.top,1],['Phụ cấp',p=>p.pc,1],['Đi lại',p=>p.dl,1],['Thưởng khác',p=>p.bonus,1],['Lỗi vi phạm',p=>-p.fine,1],['Công nợ',p=>p.carry,1],['Tạm ứng',p=>-p.ung,1],['Thực lĩnh',p=>p.due,1],['Đã trả',p=>p.paid,1],['Còn nợ',p=>p.left,1]];
@@ -499,7 +548,8 @@ const BAD_LL='Tọa độ chưa đúng. Dán dạng 20.960730, 105.808952.';
 function vCD(){
   const c=cfg(),K=c.khos;
   const num=(k,l,step=1)=>`<div class="ln"><span>${l}</span><input type="number" step="${step}" id="c-${k}" data-f="cfg" data-k="${k}" value="${c[k]}"></div>`;
-  return `<section class="card"><h2>Vị trí cửa hàng (GPS)</h2><p class="mute">Nhân viên cửa hàng chỉ chấm được khi đứng trong bán kính một cửa hàng dưới đây. Nhân viên tại nhà chấm ở đâu cũng được. Lấy tọa độ: mở Google Maps, nhấn giữ đúng chỗ cửa hàng, chép dòng số rồi dán vào ô.</p>
+  return `<section class="card"><h2>Lịch ca nhân viên</h2><span class="mute">Nhân viên không có ca trong lịch thì không chấm vào được.</span><div class="bar"><button data-act="tab" data-v="lich">Xếp lịch / tải file lịch Excel</button></div></section>${pinForm()}
+  <section class="card"><h2>Vị trí cửa hàng (GPS)</h2><p class="mute">Nhân viên cửa hàng chỉ chấm được khi đứng trong bán kính một cửa hàng dưới đây. Nhân viên tại nhà chấm ở đâu cũng được. Lấy tọa độ: mở Google Maps, nhấn giữ đúng chỗ cửa hàng, chép dòng số rồi dán vào ô.</p>
   ${K.length?K.map((k,i)=>`<div class="seg"><input id="kn-${i}" data-f="kho" data-i="${i}" data-p="name" value="${esc(k.name)}" aria-label="Tên cửa hàng" style="width:10em"><input id="kc-${i}" class="num" data-f="kho" data-i="${i}" data-p="coord" value="${(+k.lat).toFixed(6)}, ${(+k.lng).toFixed(6)}" aria-label="Tọa độ" style="width:15em"><label>Bán kính <input type="number" id="kr-${i}" data-f="kho" data-i="${i}" data-p="radius" value="${esc(k.radius)}" min="30" style="width:6em"> m</label><a href="https://www.google.com/maps?q=${+k.lat},${+k.lng}" target="_blank" rel="noopener">Xem bản đồ</a><button class="del" data-act="rmkho" data-i="${i}">Xoá</button></div>`).join(''):'<span class="bad">Chưa có cửa hàng nào. Nhân viên cửa hàng chưa chấm công được.</span>'}
   <form class="bar" id="addkho"><input id="kname" placeholder="Tên cửa hàng" required style="width:10em"><input id="kcoord" placeholder="Tọa độ, ví dụ 20.960730, 105.808952" required style="width:17em"><label>Bán kính <input type="number" id="krad" value="100" min="30" style="width:6em"> m</label><button type="button" data-act="here">Lấy chỗ tôi đang đứng</button><button class="pri">Thêm cửa hàng</button></form></section>
   <section class="card"><h2>Nhắc nhở chấm công</h2><p class="mute">Máy chủ kiểm tra mỗi 15 phút (bật bằng hàm batNhacNho trong Apps Script). Nhắc khi có ca mà quá giờ dưới đây chưa chấm vào, hoặc quên chấm ra. Nhân viên thấy trong app, quản lý nhận ở tab Nhắc nhở và Telegram.</p>
@@ -635,7 +685,7 @@ function decide(id,ok){
 async function login(){
   if(working)return;working=true;
   const id=$('#lname').value,pin=$('#pin').value;$('#pin').value='';
-  try{const r=await api('login',{id,pin,device});token=r.token;apply(r);who=id;note='';reqDate=ymd(new Date());say('')}
+  try{const r=await api('login',{id,pin,device});token=r.token;apply(r);who=id;mgr=!!r.boss;tab='bc';note='';reqDate=ymd(new Date());say('')}
   catch(e){fault(e)}
   working=false;document.activeElement.blur();render(true);
 }
@@ -654,7 +704,7 @@ async function sendReq(){
   }
   document.activeElement.blur();render(true);
 }
-const lock=()=>{delete S.rank;caNote='';pinNote='';pmonth='';token='';mgr=false;who=null;note='';tab='cc';openEdit={};sel=null;for(const k in S)S[k]={}};
+const lock=()=>{delete S.rank;caNote='';pinNote='';pmonth='';token='';mgr=false;who=null;note='';tab='bc';bcSel=null;openEdit={};sel=null;for(const k in S)S[k]={}};
 let down=false,pending=false;
 const typing=()=>{const a=document.activeElement;return a&&$('#view').contains(a)&&a.matches('input:not([type=checkbox])')};
 function render(force){
@@ -665,8 +715,8 @@ function render(force){
   const keep={};for(const x of document.querySelectorAll('[data-keep],#nname,#nloc,#kname,#kcoord,#krad,#opin,#npin,#npin2'))keep[x.id]=x.value;
   const sx=$('.scroll')?.scrollLeft;
   const unseen=Object.values(S.tb||{}).filter(x=>!x.seen).length,lk=locked(),wait=reqs().filter(r=>r.status==='cho'||r.status==='moi').length;
-  $('#nav').innerHTML=lk?'':[['cc','Chấm công'],['lich','Lịch ca'],['nn','Nhắc nhở'+(unseen?' ('+unseen+')':'')],['don','Đơn sửa công'+(wait?' ('+wait+')':'')],['bl','Doanh số & lương'],['nv','Nhân viên'],['cd','Cài đặt']].map(([k,l])=>`<button data-act="tab" data-v="${k}"${tab===k?' aria-current="page"':''}>${l}</button>`).join('')+'<button data-act="reload">Tải lại</button><button data-act="me">Trang của tôi</button><button data-act="lock">Khoá</button>';
-  $('#view').innerHTML=lk?vKiosk():{nn:vNN,cc:vCC,lich:vLich,don:vDon,bl:vBL,nv:vNV,cd:vCD}[tab]();
+  $('#nav').innerHTML=lk?'':[['bc','Báo cáo'],['cc','Chấm công'],['nn','Nhắc nhở'+(unseen?' ('+unseen+')':'')],['don','Đơn sửa công'+(wait?' ('+wait+')':'')],['bl','Doanh số & lương'],['nv','Nhân viên'],['cd','Cài đặt']].map(([k,l])=>`<button data-act="tab" data-v="${k}"${tab===k?' aria-current="page"':''}>${l}</button>`).join('')+'<button data-act="reload">Tải lại</button><button data-act="lock">Khoá</button>';
+  $('#view').innerHTML=lk?vKiosk():{bc:vBC,nn:vNN,cc:vCC,lich:vLich,don:vDon,bl:vBL,nv:vNV,cd:vCD}[tab]();
   for(const k in keep)if(keep[k]&&$('#'+k))$('#'+k).value=keep[k];
   if(sx&&$('.scroll'))$('.scroll').scrollLeft=sx;
   if(id&&document.getElementById(id))document.getElementById(id).focus({preventScroll:true});
@@ -688,10 +738,13 @@ document.addEventListener('click',ev=>{
   if(act==='kreload'){note='';caNote='';return reload()}
   if(locked()&&!['logout','mgr'].includes(act))return;
   if(act==='logout'){lock();return reload()}
-  else if(act==='mgr'){if(S.emps[who]?.manager){mgr=true;note='';tab='cc';return reload()}}
+  else if(act==='mgr'){if(S.emps[who]?.manager){mgr=true;note='';tab='bc';return reload()}}
   else if(act==='lock'){lock();return reload()}
   else if(act==='reload')return reload();
-  else if(act==='me'){mgr=false;note=''}
+  else if(act==='bcm'){const x=new Date(+month.slice(0,4),+month.slice(5)-1+ +v,1);month=x.getFullYear()+'-'+pad(x.getMonth()+1)}
+  else if(act==='bcs')bcSort=v;
+  else if(act==='bcp'){bcSel=bcSel===e?null:e;render(true);$('#bcp')?.scrollIntoView({block:'nearest'});return}
+  else if(act==='bccsv')return copyBC();
   else if(act==='tab')tab=v;
   else if(act==='day')date=shift(date,+v);
   else if(act==='today')date=ymd(new Date());
