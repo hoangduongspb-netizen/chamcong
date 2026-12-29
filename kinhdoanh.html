@@ -138,8 +138,8 @@ function payroll(id,month,c,depth=0){
   const hh=Math.round(hoaHong(ds,c)),rk=topRank(id,month),top=rk>=0&&rk<3?(+c.top[rk]||0):0;
   const worked=H>0,pc=worked?(+e.pc||0):0,dl=worked?(+e.dl||0):0;
   const qrLoi=a.mienQR?0:Math.floor(m.qr/3);   /* 3 lần quên chấm ra = 1 lỗi */
-  /* lương lễ: giờ chấm trong ngày lễ được cộng thêm (hệ số - 1) lần lương giờ. Tại nhà: rate; cửa hàng: lương cơ bản / giờ chuẩn */
-  const holH=m.days.filter(d=>c.holidays.includes(d.date)).reduce((t,d)=>t+d.total,0)/60,holRate=e.loc==='store'?base/std:rate;
+  /* lương lễ: giờ chấm trong ngày lễ được cộng thêm (hệ số - 1) lần lương giờ. Tại nhà: theo KPI (rate); cửa hàng: luôn theo mức rateHi (30k), cộng ngoài lương tháng */
+  const holH=m.days.filter(d=>c.holidays.includes(d.date)).reduce((t,d)=>t+d.total,0)/60,holRate=e.loc==='store'?c.rateHi:rate;
   const le=Math.round(holH*holRate*Math.max(0,c.holMult-1)/1000)*1000;
   const errors=+a.errors||0,fine=(errors+qrLoi)*c.fine,bonus=+a.bonus||0,ung=+a.ung||0;
   const income=cb+le+hh+top+pc+dl+bonus-fine;
