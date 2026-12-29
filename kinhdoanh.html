@@ -548,7 +548,7 @@ const BAD_LL='Tọa độ chưa đúng. Dán dạng 20.960730, 105.808952.';
 function vCD(){
   const c=cfg(),K=c.khos;
   const num=(k,l,step=1)=>`<div class="ln"><span>${l}</span><input type="number" step="${step}" id="c-${k}" data-f="cfg" data-k="${k}" value="${c[k]}"></div>`;
-  return `<section class="card"><h2>Lịch ca nhân viên</h2><span class="mute">Nhân viên không có ca trong lịch thì không chấm vào được.</span><div class="bar"><button data-act="tab" data-v="lich">Xếp lịch / tải file lịch Excel</button></div></section>${pinForm()}
+  return `${pinForm()}
   <section class="card"><h2>Vị trí cửa hàng (GPS)</h2><p class="mute">Nhân viên cửa hàng chỉ chấm được khi đứng trong bán kính một cửa hàng dưới đây. Nhân viên tại nhà chấm ở đâu cũng được. Lấy tọa độ: mở Google Maps, nhấn giữ đúng chỗ cửa hàng, chép dòng số rồi dán vào ô.</p>
   ${K.length?K.map((k,i)=>`<div class="seg"><input id="kn-${i}" data-f="kho" data-i="${i}" data-p="name" value="${esc(k.name)}" aria-label="Tên cửa hàng" style="width:10em"><input id="kc-${i}" class="num" data-f="kho" data-i="${i}" data-p="coord" value="${(+k.lat).toFixed(6)}, ${(+k.lng).toFixed(6)}" aria-label="Tọa độ" style="width:15em"><label>Bán kính <input type="number" id="kr-${i}" data-f="kho" data-i="${i}" data-p="radius" value="${esc(k.radius)}" min="30" style="width:6em"> m</label><a href="https://www.google.com/maps?q=${+k.lat},${+k.lng}" target="_blank" rel="noopener">Xem bản đồ</a><button class="del" data-act="rmkho" data-i="${i}">Xoá</button></div>`).join(''):'<span class="bad">Chưa có cửa hàng nào. Nhân viên cửa hàng chưa chấm công được.</span>'}
   <form class="bar" id="addkho"><input id="kname" placeholder="Tên cửa hàng" required style="width:10em"><input id="kcoord" placeholder="Tọa độ, ví dụ 20.960730, 105.808952" required style="width:17em"><label>Bán kính <input type="number" id="krad" value="100" min="30" style="width:6em"> m</label><button type="button" data-act="here">Lấy chỗ tôi đang đứng</button><button class="pri">Thêm cửa hàng</button></form></section>
@@ -629,6 +629,17 @@ function chotBar(R){
   const stale=fz.length<R.length||fz.some(x=>JSON.stringify(S.adj[x.e.id+'_'+month].slip.lines)!==JSON.stringify(slipLines(x.e,x.p)));
   return `<div class="bar"><span class="tag good">Đã chốt ${fz.length}/${R.length} phiếu lúc ${esc(S.adj[fz[0].e.id+'_'+month].slip.at)}</span>${stale?'<span class="bad">Số liệu đã thay đổi sau khi chốt</span>':''}<button${stale?' class="pri"':''} data-act="chot">Chốt lại</button><button class="del" data-act="unchot">Bỏ chốt</button></div>`;
 }
+/* nhân viên: ca của mình và ca của cả nhóm (S.nhom do máy chủ gửi: chỉ tên, nơi làm, ca; không có lương hay PIN) */
+let kw=0;
+function kLich(today,c){
+  const wk=shift(mon(today),kw*7),ds=[0,1,2,3,4,5,6].map(i=>shift(wk,i)),G=Object.entries(S.nhom||{}).sort((a,b)=>(b[0]===who)-(a[0]===who)||a[1].name.localeCompare(b[1].name,'vi'));
+  const short=v=>v?v.split('+').map(k=>k==='HC'?'HC':c.shifts[k]?c.shifts[k][0]:k).join(' + '):'<span class="mute">–</span>',hl=d=>d===today?' style="font-weight:700;color:var(--ink)"':'';
+  let h=`<section class="card"><div class="top"><h2>Lịch ca của bạn</h2><div class="bar">${[['Tuần này',0],['Tuần sau',1],['Tuần sau nữa',2]].map(([l,n])=>`<button data-act="kw" data-v="${n}" aria-pressed="${kw===n}"${kw===n?' class="pri"':''}>${l}</button>`).join('')}</div></div>
+  ${ds.map((d,i)=>{const v=plan(who,d);return `<div class="ln"${d===today?' style="font-weight:700"':''}><span>${DOW[i]} ${dmy(d).slice(0,5)}</span><span>${esc(planTxt(v,c))} <span class="mute">${esc(planTimes(v,c))}</span></span></div>`}).join('')}</section>`;
+  if(G.length)h+=`<section class="card"><h2>Lịch ca cả nhóm · ${dmy(ds[0]).slice(0,5)}–${dmy(ds[6]).slice(0,5)}</h2><span class="mute">Muốn đổi ca: xem ai làm ca bạn cần, hai bạn thống nhất với nhau rồi báo quản lý sửa lịch.</span>
+  <div class="scroll"><table class="lich"><thead><tr><th>Nhân viên</th>${ds.map((d,i)=>`<th${hl(d)}>${DOW[i]} ${dmy(d).slice(0,5)}</th>`).join('')}</tr></thead><tbody>${G.map(([id,g])=>{const w=(g.w||{})[wk]||{};return `<tr${id===who?' style="font-weight:700"':''}><td>${esc(g.name)}${id===who?' (bạn)':''}</td>${ds.map((d,i)=>`<td>${short(w[i])}</td>`).join('')}</tr>`}).join('')}</tbody></table></div></section>`;
+  return h;
+}
 function vKiosk(){
   const e=S.emps[who];
   if(!e||e.active===false){
@@ -649,7 +660,7 @@ function vKiosk(){
   return `<section class="card"><div class="top"><span class="name">${esc(e.name)} <span class="tag mute">${LOC[e.loc]||''}</span></span><div class="bar">${e.manager?'<button data-act="mgr">Trang quản lý</button>':''}<button data-act="kreload">Cập nhật</button><button data-act="logout">Thoát</button></div></div>
   <span>Ca hôm nay: <b>${esc(planTxt(code,c))}</b> <span class="mute">${esc(planTimes(code,c))}</span></span>
   <div class="bar">${btn}</div>${note?`<span class="good">${esc(note)}</span>`:''}${timeline(day.segs,code,c)}${myTb(today)}<span class="num">Hôm nay: ${day.segs.map(segTxt).join(' · ')||'chưa chấm'}</span></section>
-  <section class="card"><h2>Lịch tuần này</h2>${[0,1,2,3,4,5,6].map(i=>{const d=shift(wk,i),v=plan(who,d);return `<div class="ln"${d===today?' style="font-weight:700"':''}><span>${DOW[i]} ${dmy(d).slice(0,5)}</span><span>${esc(planTxt(v,c))} <span class="mute">${esc(planTimes(v,c))}</span></span></div>`}).join('')}</section>
+  ${kLich(today,c)}
   <section class="card"><h2>Tháng ${m.slice(5)}: ${hm(mm.total)}</h2>${mm.qr?`<span class="bad">Quên chấm ra tháng này: ${mm.qr} lần (cứ 3 lần tính 1 lỗi)</span>`:''}${mm.days.map(d=>`<div class="ln"><span>${dmy(d.date)}</span><span class="num">${d.segs.map(segTxt).join(' · ')}</span></div>`).join('')||'<span class="mute">Chưa có lượt chấm công.</span>'}</section>
   ${caForm(today)}
   <form class="card" id="req"><h2>Đơn xin sửa công</h2><div class="bar"><label>Ngày <input type="date" id="rdate" max="${today}" value="${reqDate}"></label>
@@ -704,7 +715,7 @@ async function sendReq(){
   }
   document.activeElement.blur();render(true);
 }
-const lock=()=>{delete S.rank;caNote='';pinNote='';pmonth='';token='';mgr=false;who=null;note='';tab='bc';bcSel=null;openEdit={};sel=null;for(const k in S)S[k]={}};
+const lock=()=>{delete S.rank;caNote='';pinNote='';pmonth='';token='';mgr=false;who=null;note='';tab='bc';bcSel=null;kw=0;openEdit={};sel=null;for(const k in S)S[k]={}};
 let down=false,pending=false;
 const typing=()=>{const a=document.activeElement;return a&&$('#view').contains(a)&&a.matches('input:not([type=checkbox])')};
 function render(force){
@@ -715,7 +726,7 @@ function render(force){
   const keep={};for(const x of document.querySelectorAll('[data-keep],#nname,#nloc,#kname,#kcoord,#krad,#opin,#npin,#npin2'))keep[x.id]=x.value;
   const sx=$('.scroll')?.scrollLeft;
   const unseen=Object.values(S.tb||{}).filter(x=>!x.seen).length,lk=locked(),wait=reqs().filter(r=>r.status==='cho'||r.status==='moi').length;
-  $('#nav').innerHTML=lk?'':[['bc','Báo cáo'],['cc','Chấm công'],['nn','Nhắc nhở'+(unseen?' ('+unseen+')':'')],['don','Đơn sửa công'+(wait?' ('+wait+')':'')],['bl','Doanh số & lương'],['nv','Nhân viên'],['cd','Cài đặt']].map(([k,l])=>`<button data-act="tab" data-v="${k}"${tab===k?' aria-current="page"':''}>${l}</button>`).join('')+'<button data-act="reload">Tải lại</button><button data-act="lock">Khoá</button>';
+  $('#nav').innerHTML=lk?'':[['bc','Báo cáo'],['cc','Chấm công'],['lich','Lịch ca'],['nn','Nhắc nhở'+(unseen?' ('+unseen+')':'')],['don','Đơn sửa công'+(wait?' ('+wait+')':'')],['bl','Doanh số & lương'],['nv','Nhân viên'],['cd','Cài đặt']].map(([k,l])=>`<button data-act="tab" data-v="${k}"${tab===k?' aria-current="page"':''}>${l}</button>`).join('')+'<button data-act="reload">Tải lại</button><button data-act="lock">Khoá</button>';
   $('#view').innerHTML=lk?vKiosk():{bc:vBC,nn:vNN,cc:vCC,lich:vLich,don:vDon,bl:vBL,nv:vNV,cd:vCD}[tab]();
   for(const k in keep)if(keep[k]&&$('#'+k))$('#'+k).value=keep[k];
   if(sx&&$('.scroll'))$('.scroll').scrollLeft=sx;
@@ -735,6 +746,7 @@ document.addEventListener('click',ev=>{
   if(act==='kin')return punch('in');
   if(act==='kout')return punch('out');
   if(act==='reqyd'){reqDate=b.dataset.d;render(true);$('#req')?.scrollIntoView({block:'start'});return}
+  if(act==='kw'){kw=+v;return render(true)}
   if(act==='kreload'){note='';caNote='';return reload()}
   if(locked()&&!['logout','mgr'].includes(act))return;
   if(act==='logout'){lock();return reload()}
