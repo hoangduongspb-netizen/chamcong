@@ -63,6 +63,7 @@ const DEF={nhacGio:{S:'08:30',C:'13:30',T:'19:00',HC:'09:00'},nhacVao:15,nhacRa:
  m4:1,m4b:[{to:300,pct:0.5},{to:500,pct:0.7},{to:0,pct:1}],    /* mốc 4 (từ 700tr), lũy tiến: 0,5% phần đến 300tr + 0,7% phần 300–500tr + 1% phần trên 500tr */
  top:[600000,500000,500000],
  shifts:{S:['Sáng','08:00','12:00'],C:['Chiều','13:00','17:00'],T:['Tối','18:00','23:00'],HC:['Hành chính','08:00','17:00']},
+ holMult:2,holidays:['2027-01-01','2027-04-30','2027-05-01','2027-09-02'],   /* ngày lễ: giờ làm được nhân holMult */
  khos:[]};
 const OPTS=[['','Nghỉ'],['S','Sáng'],['C','Chiều'],['T','Tối'],['S+C','Sáng + Chiều'],['C+T','Chiều + Tối'],['S+T','Sáng + Tối'],['S+C+T','Cả 3 ca'],['HC','Hành chính']];
 const LOC={store:'Cửa hàng',home:'Tại nhà'};
@@ -137,13 +138,16 @@ function payroll(id,month,c,depth=0){
   const hh=Math.round(hoaHong(ds,c)),rk=topRank(id,month),top=rk>=0&&rk<3?(+c.top[rk]||0):0;
   const worked=H>0,pc=worked?(+e.pc||0):0,dl=worked?(+e.dl||0):0;
   const qrLoi=a.mienQR?0:Math.floor(m.qr/3);   /* 3 lần quên chấm ra = 1 lỗi */
+  /* lương lễ: giờ chấm trong ngày lễ được cộng thêm (hệ số - 1) lần lương giờ. Tại nhà: rate; cửa hàng: lương cơ bản / giờ chuẩn */
+  const holH=m.days.filter(d=>c.holidays.includes(d.date)).reduce((t,d)=>t+d.total,0)/60,holRate=e.loc==='store'?base/std:rate;
+  const le=Math.round(holH*holRate*Math.max(0,c.holMult-1)/1000)*1000;
   const errors=+a.errors||0,fine=(errors+qrLoi)*c.fine,bonus=+a.bonus||0,ung=+a.ung||0;
-  const income=cb+hh+top+pc+dl+bonus-fine;
+  const income=cb+le+hh+top+pc+dl+bonus-fine;
   let carry=0;
   if(typeof a.debt==='number')carry=a.debt;
   else if(depth<120){const pa=S.adj[id+'_'+prevMonth(month)];if(pa&&pa.slip&&typeof pa.slip.left==='number')carry=pa.slip.left;else if(pa||S.att[id+'_'+prevMonth(month)])carry=payroll(id,prevMonth(month),c,depth+1).left}   /* tháng trước còn nợ thì tự chuyển sang */
   const due=income+carry-ung,paid=typeof a.paid==='number'?a.paid:0;   /* trống = 0, chưa trả */
-  return{...m,H,manual,ds,kpiChot,kpi,rate,std,base,over,cb,hh,rk,top,pc,dl,errors,qrLoi,fine,bonus,ung,income,carry,due,paid,left:due-paid};
+  return{...m,H,manual,ds,kpiChot,kpi,rate,std,base,over,cb,holH,holRate,le,hh,rk,top,pc,dl,errors,qrLoi,fine,bonus,ung,income,carry,due,paid,left:due-paid};
 }
 
 const $=s=>document.querySelector(s);
@@ -430,7 +434,7 @@ function vLich(){
 
 /* ===== quản lý: doanh số & bảng lương ===== */
 const rows=()=>{const c=cfg();return emps(true).filter(e=>!e.manager||S.att[e.id+'_'+month]).map(e=>({e,p:payroll(e.id,month,c)})).filter(x=>x.e.active!==false||x.p.total||x.p.ds||x.p.carry)};
-const COLS=[['Tổng giờ',p=>+p.H.toFixed(2)],['Lương cơ bản',p=>p.cb,1],['Doanh số',p=>p.ds,1],['Thưởng % DS',p=>p.hh,1],['Thưởng TOP',p=>p.top,1],['Phụ cấp',p=>p.pc,1],['Đi lại',p=>p.dl,1],['Thưởng khác',p=>p.bonus,1],['Lỗi vi phạm',p=>-p.fine,1],['Công nợ',p=>p.carry,1],['Tạm ứng',p=>-p.ung,1],['Thực lĩnh',p=>p.due,1],['Đã trả',p=>p.paid,1],['Còn nợ',p=>p.left,1]];
+const COLS=[['Tổng giờ',p=>+p.H.toFixed(2)],['Lương cơ bản',p=>p.cb,1],['Thêm lương lễ',p=>p.le,1],['Doanh số',p=>p.ds,1],['Thưởng % DS',p=>p.hh,1],['Thưởng TOP',p=>p.top,1],['Phụ cấp',p=>p.pc,1],['Đi lại',p=>p.dl,1],['Thưởng khác',p=>p.bonus,1],['Lỗi vi phạm',p=>-p.fine,1],['Công nợ',p=>p.carry,1],['Tạm ứng',p=>-p.ung,1],['Thực lĩnh',p=>p.due,1],['Đã trả',p=>p.paid,1],['Còn nợ',p=>p.left,1]];
 function vBL(){
   const R=rows(),c=cfg();
   let h=`<div class="bar"><label>Tháng <input type="month" id="month" value="${month}"></label><button data-act="csv">Chép bảng lương (dán vào Excel)</button><span class="mute">Tháng ${daysIn(month)} ngày · chuẩn cửa hàng ${daysIn(month)>=31?c.std31:c.std30}h · KPI ${c.kpi}tr</span></div>`;
@@ -451,6 +455,7 @@ function vBL(){
   <span>${LOC[e.loc]||''} · Doanh số <b class="num">${vnd(p.ds)}</b>${p.kpiChot?' (đạt KPI theo doanh thu chốt)':''} · ${p.kpi?`<span class="good">Đạt KPI ${c.kpi}tr, ${vnd(c.rateHi)}/giờ</span>`:`<span class="bad">Chưa đạt KPI ${c.kpi}tr, ${vnd(c.rateLo)}/giờ</span>`}</span>
   ${p.open?`<span class="bad">${p.open} ngày thiếu giờ ra, chưa được tính lượt đó.</span>`:''}<div class="slip"><div>
   ${L(`Lương cơ bản (${cbTxt})`,vnd(p.cb))}
+  ${p.le?L(leText(p,c),vnd(p.le)):''}
   ${L(`Thưởng % doanh số (${hhText(p.ds,c)})`,vnd(p.hh))}
   ${L(`Thưởng TOP${p.rk>=0&&p.rk<3?' '+(p.rk+1):''}`,vnd(p.top))}
   ${L('Phụ cấp',vnd(p.pc))}${L('Đi lại',vnd(p.dl))}
@@ -470,9 +475,10 @@ function vBL(){
 const cbText=(e,p)=>e.loc==='store'
   ?(p.H>=p.std?`đủ ${p.std}h: ${vnd(p.base)} + ${hm(p.over*60)} vượt × ${vnd(p.rate)}`:`${hm(p.H*60)} / ${p.std}h × ${vnd(p.base)}`)
   :`${hm(p.H*60)} × ${vnd(p.rate)}/giờ`;
+const leText=(p,c)=>`Thêm lương lễ x${c.holMult} (${hm(p.holH*60)} ngày lễ, cộng thêm ${vnd(p.holRate*(c.holMult-1))}/giờ)`;
 const slipLines=(e,p)=>{const c=cfg();return[
   [`Doanh số giao thành công (${p.kpi?'đạt':'chưa đạt'} KPI ${c.kpi}tr${p.kpiChot?' theo doanh thu chốt':''})`,vnd(p.ds)],['Tổng giờ làm',hm(p.H*60)],
-  [`Lương cơ bản (${cbText(e,p)})`,vnd(p.cb)],[`Thưởng % doanh số (${hhText(p.ds,c)})`,vnd(p.hh)],[`Thưởng TOP${p.rk>=0&&p.rk<3?' '+(p.rk+1):''}`,vnd(p.top)],
+  [`Lương cơ bản (${cbText(e,p)})`,vnd(p.cb)],...(p.le?[[leText(p,c),vnd(p.le)]]:[]),[`Thưởng % doanh số (${hhText(p.ds,c)})`,vnd(p.hh)],[`Thưởng TOP${p.rk>=0&&p.rk<3?' '+(p.rk+1):''}`,vnd(p.top)],
   ['Phụ cấp',vnd(p.pc)],['Đi lại',vnd(p.dl)],['Thưởng khác',vnd(p.bonus)],[`Lỗi vi phạm (${p.errors} lỗi${p.qrLoi?' + '+p.qrLoi+' lỗi quên chấm ra':''})`,vnd(-p.fine)],
   ['Thu nhập tháng này',vnd(p.income),'sum'],['Công nợ tháng trước',vnd(p.carry)],['Tạm ứng',vnd(-p.ung)],['Thực lĩnh',vnd(p.due),'sum'],
   ['Đã trả',vnd(p.paid)],['Công nợ chuyển tháng sau',vnd(p.left),'sum']]};
@@ -502,6 +508,10 @@ function vCD(){
   <section class="card"><div class="slip"><div><b>Lương giờ & KPI</b>${num('kpi','KPI doanh số tối thiểu (triệu)',1)}${num('rateHi','Đạt KPI: lương / giờ',1000)}${num('rateLo','Chưa đạt KPI: lương / giờ',1000)}
   ${num('std30','Cửa hàng: giờ chuẩn tháng ≤30 ngày')}${num('std31','Cửa hàng: giờ chuẩn tháng 31 ngày')}${num('fine','Phạt / lỗi',1000)}
   <p class="mute">Cửa hàng: đủ giờ chuẩn nhận đủ lương cơ bản, giờ vượt tính theo lương giờ ở trên; thiếu giờ thì chia tỷ lệ. Tại nhà: tổng giờ × lương giờ.</p></div>
+  <div><b>Ngày lễ</b>${num('holMult','Hệ số lương ngày lễ',0.5)}
+  ${[...c.holidays].sort().map(d=>`<div class="ln"><span class="num">${dmy(d)}</span><button class="del" data-act="rmhol" data-v="${d}">Bỏ</button></div>`).join('')}
+  <div class="bar"><input type="date" id="nh" aria-label="Ngày lễ mới"><button data-act="addhol">Thêm ngày lễ</button></div>
+  <p class="mute">Thêm Tết âm lịch, Giỗ Tổ khi có lịch.</p></div>
   <div><b>Thưởng % doanh số</b>${num('r0','Dưới KPI (% toàn bộ doanh số)',0.01)}
   ${c.tiers.map((t,i)=>`<div class="ln"><span>Mốc ${i+1}: dưới <input type="number" id="t-${i}-to" data-f="tier" data-i="${i}" data-p="to" value="${t.to}" style="width:5em"> tr</span><span><input type="number" step="0.01" id="t-${i}-pct" data-f="tier" data-i="${i}" data-p="pct" value="${t.pct}" style="width:5em"> %</span></div>`).join('')}
   <b>Mốc 4: từ ${c.tiers[2].to}tr, tính lũy tiến</b>
@@ -713,6 +723,8 @@ document.addEventListener('click',ev=>{
   else if(act==='seen'){const r=S.req[b.dataset.id];if(r)return save('req',b.dataset.id,{...r,status:'daxem'})}
   else if(act==='huyca'){const r=S.req[b.dataset.id];if(r){setPlanDate(r.emp,r.date,dropCode(plan(r.emp,r.date),r.code));say('Đã huỷ ca đăng ký của '+(S.emps[r.emp]?.name||'')+'. Giờ đã chấm (nếu có) vẫn giữ, sửa ở tab Chấm công nếu cần.');return save('req',b.dataset.id,{...r,status:'huy'})}}
   else if(act==='here'){say('Đang lấy vị trí…');where().then(g=>{const k=$('#kcoord');if(k)k.value=g.lat.toFixed(6)+', '+g.lng.toFixed(6);say('Đã lấy vị trí (sai số GPS '+Math.round(g.acc)+'m). Đặt tên rồi bấm Thêm cửa hàng.')}).catch(fault);return}
+  else if(act==='addhol'){const x=$('#nh').value;if(!x)return;$('#nh').value='';const c=cfg();return save('cfg','main',{...c,holidays:[...new Set([...c.holidays,x])]})}
+  else if(act==='rmhol'){const c=cfg();return save('cfg','main',{...c,holidays:c.holidays.filter(x=>x!==v)})}
   else if(act==='rmkho'){const c=cfg();return save('cfg','main',{...c,khos:c.khos.filter((_,j)=>j!==+i)})}
   else if(act==='toggle')return save('emps',e,{...S.emps[e],active:S.emps[e].active===false});
   else if(act==='rmemp'){
