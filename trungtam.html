@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trung tâm Emmy Store</title><meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#17252d">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;700&display=swap">
+<style>
+:root{--bg:#eef1f2;--card:#fff;--ink:#17252d;--mute:#54656f;--line:#d3dcdf;--acc:#17252d;--accink:#fff}
+body.kd{--acc:#c9432d}body.kho{--acc:#f2b90f;--accink:#17252d}
+@media (prefers-color-scheme:dark){:root{--bg:#10181d;--card:#19242b;--ink:#e6edf0;--mute:#9fb0b9;--line:#2d3c45;--acc:#3a4d58;color-scheme:dark}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Be Vietnam Pro',system-ui,sans-serif}
+.w{max-width:760px;margin:0 auto;padding:20px 16px 48px}
+header{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;border-bottom:4px solid var(--acc);padding-bottom:12px;margin-bottom:18px}
+h1{font-size:22px;line-height:1.25;margin:0}h2{font-size:16px;margin:24px 0 8px}p{margin:0}
+button,a.the{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;cursor:pointer;text-decoration:none}
+button{min-height:44px;padding:0 14px}:is(button,a.the):hover{border-color:var(--ink)}:focus-visible{outline:3px solid #3b82f6;outline-offset:2px}
+.chon{display:grid;gap:12px;margin-top:14px}.chon button{padding:20px 18px;text-align:left;border-left:8px solid}.chon b{display:block;font-size:20px}.chon span,.the span{color:var(--mute);font-size:15px}
+.chon [data-nhom=kd]{border-left-color:#c9432d}.chon [data-nhom=kho]{border-left-color:#f2b90f}
+.luoi{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+a.the{display:block;padding:14px 16px}.the b{display:block;font-size:17px}
+a.chinh{grid-column:1/-1;background:var(--acc);border-color:var(--acc);color:var(--accink);padding:20px 18px}.chinh b{font-size:21px}.chinh span{color:inherit}
+ul{margin:0;padding-left:20px}li{margin:4px 0}
+</style></head><body>
+<div class="w"><header><h1 id="ten">Trung tâm Emmy Store</h1><button id="doi" hidden>Đổi nhóm</button></header><main id="v"></main></div>
+<script>
+/* Thêm hoặc bớt mục: sửa danh sách dưới đây. Trang này công khai: không ghi giá, lương, PIN hay link sheet nội bộ.
+   Link gửi riêng từng nhóm: trungtam.html?nhom=kd và trungtam.html?nhom=kho (không hiện nút đổi nhóm). */
+const BAOGIA=['BÁO GIÁ, CHECK SẴN','Tra giá mọi nhãn, mã đang sale, hàng sẵn và hàng hết','https://claude.ai/artifact/TN5ZdDsQpvc2dkZ28tLyLL'],NHANH=['Nhanh.vn','Đơn hàng và sản phẩm','https://nhanh.vn'];
+const NHOM={
+ kd:{ten:'Nhóm Kinh Doanh',mo:'Chấm công, báo giá, trả lời khách, lên đơn',chinh:['Chấm công kinh doanh','Vào ca, ra ca, xem ca của mình, phiếu lương','kinhdoanh.html'],
+  muc:[['Báo giá và tồn hàng',[BAOGIA,['Báo giá 3 nhãn','Chou Dung, Hạnh Đỗ, Linh Trang Ngô','https://claude.ai/artifact/VCq24WtqErzNy8LUYn2SzT']]],['Khách và đơn hàng',[['Pancake','Tin nhắn khách của các page','https://pancake.vn'],NHANH,['Web emmystore.vn','Gửi link mẫu cho khách','https://emmystore.vn']]]],
+  nho:['Ngày không có ca trong lịch thì không chấm vào được.','Nhân viên cửa hàng cần bật vị trí (GPS) khi chấm.','Quên chấm ra thì gửi Đơn xin sửa công trong 24 giờ.']},
+ kho:{ten:'Nhóm Kho',mo:'Chấm công, đăng ký giờ làm, check dư, báo hết hàng',chinh:['Chấm công kho','Vào ca, ra ca, đăng ký giờ làm, phiếu lương','index.html'],
+  muc:[['Hàng trong kho',[['Hàng sẵn','Gửi ảnh check dư, báo hết hàng, báo hàng về','https://claude.ai/artifact/QcuHQWL9jxiWTJ3QydoqVm'],BAOGIA]],['Đơn hàng',[NHANH]]],
+  nho:['Đăng ký giờ làm trước ít nhất 1 ngày. Đi làm mà chưa đăng ký bị tính 1 lỗi.','Bật vị trí (GPS) khi chấm công.','Quên chấm ra thì gửi Đơn xin sửa công trong 24 giờ.']}};
+const $=i=>document.getElementById(i),KHOA='emmy-nhom',q=new URLSearchParams(location.search).get('nhom'),rieng=Object.hasOwn(NHOM,q||'')?q:'';
+const the=([t,m,l],c='')=>`<a class="the ${c}" href="${l}"${/^https/.test(l)?' target="_blank" rel="noopener"':''}><b>${t}</b><span>${m}</span></a>`;
+function ve(n){const g=NHOM[n];document.body.className=g?n:'';$('ten').textContent=g?g.ten:'Trung tâm Emmy Store';$('doi').hidden=!g||!!rieng;
+ $('v').innerHTML=g?`<div class="luoi">${the(g.chinh,'chinh')}</div>${g.muc.map(([t,d])=>`<h2>${t}</h2><div class="luoi">${d.map(x=>the(x)).join('')}</div>`).join('')}<h2>Cần nhớ</h2><ul>${g.nho.map(x=>`<li>${x}</li>`).join('')}</ul>`
+ :`<p>Bạn thuộc nhóm nào?</p><div class="chon">${Object.entries(NHOM).map(([k,x])=>`<button data-nhom="${k}"><b>${x.ten}</b><span>${x.mo}</span></button>`).join('')}</div>`}
+const luu=n=>{try{n?localStorage.setItem(KHOA,n):localStorage.removeItem(KHOA)}catch(e){}};
+$('v').addEventListener('click',e=>{const b=e.target.closest('[data-nhom]');if(b){luu(b.dataset.nhom);ve(b.dataset.nhom)}});
+$('doi').addEventListener('click',()=>{luu('');ve('')});
+let cu='';try{cu=localStorage.getItem(KHOA)||''}catch(e){}
+ve(rieng||(Object.hasOwn(NHOM,cu)?cu:''));
+</script></body></html>
