@@ -84,6 +84,8 @@ const qrState=(day,date,emp)=>{
   if(!day||day.qrMien)return'';if(day.qrForce)return'tinh';if(!day.qrAt)return'';
   const lim=Date.parse(day.qrAt)+864e5;
   if(day.fixAt&&Date.parse(day.fixAt)<=lim)return'';
+  /* tự chấm ra muộn (làm thêm quá giờ ca) thì không phải quên; quản lý sửa giờ ra thì có fixAt và xét hạn ở trên */
+  if(!day.fixAt&&(day.segs||[]).length&&day.segs.every(s=>{const p=span(s);return p&&p[1]-p[0]<=960}))return'';
   if(Object.values(S.req||{}).some(r=>r.emp===emp&&r.date===date&&r.status!=='tuchoi'&&Date.parse(r.at)<=lim))return'';
   return Date.now()<lim?'cho':'tinh';
 };
