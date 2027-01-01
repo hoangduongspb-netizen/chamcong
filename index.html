@@ -25,7 +25,7 @@ form.card{max-width:640px}
 nav button[aria-current=page]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 :focus-visible{outline:2px solid var(--work);outline-offset:2px}
 input,select{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:5px 8px;max-width:100%}
-input[type=number]{width:11em;font-family:var(--m)}
+input[type=number],input[data-tien]{width:11em;font-family:var(--m)}
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;min-width:0}
 .top{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:space-between}
@@ -269,15 +269,15 @@ function vBL(){
   if(!x)return h+'<p class="mute">Bấm tên nhân viên để mở phiếu lương, nhập lỗi vi phạm, thưởng khác và số tiền đã trả.</p>';
   const{e,p}=x,a=S.adj[e.id+'_'+month]||{},c=cfg();
   const L=(k,v,cl='')=>`<div class="ln ${cl}"><span>${k}</span><span class="num">${v}</span></div>`;
-  const inp=(k,v,ph)=>`<input type="number" inputmode="numeric" id="adj-${k}" data-f="adj" data-k="${k}" data-e="${e.id}" value="${v??''}" placeholder="${ph}">`;
+  const inp=(k,v,ph)=>`<input type="text" data-tien inputmode="numeric" autocomplete="off" id="adj-${k}" data-f="adj" data-k="${k}" data-e="${e.id}" value="${tienTxt(v)}" placeholder="${ph}">`;
   h+=`<section class="card" id="slip"><h2>Phiếu lương ${esc(e.name)} · tháng ${month.slice(5)}/${month.slice(0,4)}</h2>${p.open?`<span class="bad">${p.open} ngày thiếu giờ ra, chưa được tính lượt đó.</span>`:''}<div class="slip"><div>
   ${L(`Lương giờ (${hm(p.norm)} thường, ${hm(p.ot)} tăng ca${p.holm?', '+hm(p.holm)+' ngày lễ':''})`,vnd(p.wage))}
   ${L(`Chuyên cần (${p.cong} công)`,vnd(p.cc))}${L(`Đủ giờ (${hm(p.total)})`,vnd(p.dg))}${L('Hỗ trợ đi lại',vnd(p.dl))}
   ${L(`Phụ cấp thâm niên (${p.cong} công)${!e.start?' (chưa nhập ngày vào làm)':seniority(e.start,month,c.pcYears)?'':' (chưa đủ '+c.pcYears+' năm)'}`,vnd(p.pc))}
-  ${L(`Số lỗi vi phạm × ${vnd(c.fine)}`,inp('errors',a.errors,'0'))}${p.nodk?L(`Lỗi không đăng ký ca (tự tính, ${p.nodk} ngày)`,p.nodk+' lỗi'):''}${p.qr?L(`Quên chấm ra ${p.qr} lần (3 lần = 1 lỗi) <label class="mute"><input type="checkbox" id="mienqr" data-f="mienqr" data-e="${e.id}"${a.mienQR?' checked':''}> Miễn lỗi quên chấm ra tháng này</label>`,(a.mienQR?'miễn · ':'')+p.qrLoi+' lỗi'):''}${L('Trừ phạt',vnd(-p.fine))}
+  ${L(`Số lỗi vi phạm × ${vnd(c.fine)}`,`<input type="number" inputmode="numeric" id="adj-errors" data-f="adj" data-k="errors" data-e="${e.id}" value="${a.errors??''}" placeholder="0">`)}${p.nodk?L(`Lỗi không đăng ký ca (tự tính, ${p.nodk} ngày)`,p.nodk+' lỗi'):''}${p.qr?L(`Quên chấm ra ${p.qr} lần (3 lần = 1 lỗi) <label class="mute"><input type="checkbox" id="mienqr" data-f="mienqr" data-e="${e.id}"${a.mienQR?' checked':''}> Miễn lỗi quên chấm ra tháng này</label>`,(a.mienQR?'miễn · ':'')+p.qrLoi+' lỗi'):''}${L('Trừ phạt',vnd(-p.fine))}
   ${L('Thưởng khác (quản lý xét)',inp('bonus',a.bonus,'0'))}
   ${L('Thu nhập tháng này',vnd(p.month),'sum')}
-  ${L('Công nợ tháng trước',inp('debt',a.debt,'tự động: '+Math.round(p.carry)))}
+  ${L('Công nợ tháng trước',inp('debt',a.debt,'tự động: '+tienTxt(p.carry)))}
   ${L('Tổng phải trả',vnd(p.due),'sum')}
   ${L('Đã trả / đã ứng',inp('paid',a.paid,'trống = 0 (chưa trả)'))}
   ${L('Công nợ chuyển tháng sau',vnd(p.left),'sum')}
@@ -601,6 +601,18 @@ document.addEventListener('click',ev=>{
   else if(act==='rmhol'){const c=cfg();return save('cfg','main',{...c,holidays:c.holidays.filter(x=>x!==v)})}
   render(true);
 });
+/* ô tiền: gõ tới đâu hiện dấu chấm tới đó (-15.300.000); lưu lại vẫn là số thường */
+const tienSo=s=>{const d=String(s).replace(/\D/g,'');return d===''?null:(/^\s*[-−–]/.test(s)?-1:1)*Number(d)};
+const tienTxt=v=>v===null||v===undefined||v===''?'':Math.round(v).toLocaleString('vi-VN');
+document.addEventListener('input',ev=>{const t=ev.target;if(!t.matches||!t.matches('input[data-tien]'))return;
+  const v=tienSo(t.value),am=/^\s*[-−–]/.test(t.value),sau=t.value.slice(t.selectionEnd).replace(/\D/g,'').length;
+  t.value=v===null?(am?'-':''):(am?'-':'')+tienTxt(Math.abs(v));
+  let i=t.value.length,n=0;while(i>0&&n<sau)if(/\d/.test(t.value[--i]))n++;
+  t.setSelectionRange(i,i);t.dataset.sua='1'});
+const tienXong=t=>{if(t&&t.dataset&&t.dataset.sua){delete t.dataset.sua;t.dispatchEvent(new Event('change',{bubbles:true}))}};
+document.addEventListener('change',ev=>{if(ev.target.dataset)delete ev.target.dataset.sua},true);
+document.addEventListener('focusout',ev=>tienXong(ev.target),true);
+document.addEventListener('keydown',ev=>{if(ev.key==='Enter')tienXong(ev.target)});
 document.addEventListener('change',ev=>{
   const t=ev.target,{f,e,i,k,p}=t.dataset;
   if(t.id==='rdate'){if(t.value){reqDate=t.value;$('#ridx').value='';t.blur()}return render(true)}
@@ -616,7 +628,7 @@ document.addEventListener('change',ev=>{
   else if(f==='dkN'){const d=t.dataset.d;if(t.checked){nghiMo[d]=true;dkNote='';render(true);$('#ly-'+d)?.focus()}else{delete nghiMo[d];if(dkOf(who,d)==='N')return sendDk(d,'','');render(true)}return}
   else if(f==='in'||f==='out'||f==='ca')editDay(e,date,day=>{if(day.segs[+i])day.segs[+i][f]=f==='ca'?+t.value:t.value});
   else if(f==='hol')editDay(e,date,day=>day.holiday=t.checked);
-  else if(f==='adj'){let v=t.value===''?null:Number(t.value);if(v!==null&&k==='errors')v=Math.max(0,Math.round(v));editAdj(e,k,v)}
+  else if(f==='adj'){let v='tien' in t.dataset?tienSo(t.value):t.value===''?null:Number(t.value);if(v!==null&&k==='errors')v=Math.max(0,Math.round(v));editAdj(e,k,v)}
   else if(f==='name'||f==='code'){if(f==='name'&&!t.value.trim())return;save('emps',e,{...S.emps[e],[f]:t.value.trim()})}
   else if(f==='pin'){const x=t.value.trim();if(!/^\d{4,8}$/.test(x))return say('PIN gồm 4 đến 8 chữ số.');say('');save('emps',e,{...S.emps[e],pin:x})}
   else if(f==='start')save('emps',e,{...S.emps[e],start:t.value});
