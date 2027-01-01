@@ -80,8 +80,10 @@ function calcDay(day){
 }
 /* quên chấm ra: máy chủ nhắc (qrAt); trong 24 giờ có gửi đơn sửa công hoặc quản lý sửa giờ ra thì không tính.
    Quá 24 giờ chưa sửa = 1 lần (3 lần = 1 lỗi). Quản lý tick tay (qrForce) hoặc bỏ tick (qrMien). */
+/* tháng được miễn lỗi quên chấm ra (chủ shop cho miễn 01/01/2027). Xoá tháng khỏi danh sách là tính lại như cũ. */
+const MIEN_QR=['2026-12'];
 const qrState=(day,date,emp)=>{
-  if(!day||day.qrMien)return'';if(day.qrForce)return'tinh';if(!day.qrAt)return'';
+  if(!day||day.qrMien||MIEN_QR.includes(date.slice(0,7)))return'';if(day.qrForce)return'tinh';if(!day.qrAt)return'';
   const lim=Date.parse(day.qrAt)+864e5;
   if(day.fixAt&&Date.parse(day.fixAt)<=lim)return'';
   /* tự chấm ra muộn (làm thêm quá giờ ca) thì không phải quên; quản lý sửa giờ ra thì có fixAt và xét hạn ở trên */
@@ -344,7 +346,7 @@ function vCC(){
     <div class="top"><span class="num">${day.segs.map(segTxt).join(' · ')||'<span class="mute">Chưa chấm</span>'}</span><span>Tổng <b class="num">${hm(r.total)}</b></span></div>`;
     if(ed){
       h+=day.segs.map((s,i)=>`<div class="seg"><span class="mute" style="width:6em">${i?'Làm thêm':'Lượt chính'}</span><label>Vào <input type="time" id="in-${e.id}-${i}" data-f="in" data-e="${e.id}" data-i="${i}" value="${esc(s.in)}"></label><label>Ra <input type="time" id="out-${e.id}-${i}" data-f="out" data-e="${e.id}" data-i="${i}" value="${esc(s.out)}"></label><button class="del" data-act="rmseg" data-e="${e.id}" data-i="${i}">Xoá</button></div>`).join('');
-      h+=`<div class="bar">${day.segs.length<2?`<button data-act="addseg" data-e="${e.id}">+ Thêm lượt vào–ra</button>`:''}<label><input type="checkbox" id="qr-${e.id}" data-f="qr" data-e="${e.id}"${isQR(day,date,e.id)?' checked':''}> Tính là quên chấm ra</label></div>`;
+      h+=`<div class="bar">${day.segs.length<2?`<button data-act="addseg" data-e="${e.id}">+ Thêm lượt vào–ra</button>`:''}${MIEN_QR.includes(date.slice(0,7))?'<span class="mute">Tháng này miễn lỗi quên chấm ra</span>':`<label><input type="checkbox" id="qr-${e.id}" data-f="qr" data-e="${e.id}"${isQR(day,date,e.id)?' checked':''}> Tính là quên chấm ra</label>`}</div>`;
     }
     if(day.segs.some(s=>{const p=span(s);return p&&p[1]-p[0]>960}))h+=`<span class="bad">Có lượt dài quá 16 giờ (quên chấm ra) nên chưa tính giờ. Bấm Sửa giờ để nhập giờ ra đúng.</span>`;
     const spans=day.segs.map(span).filter(Boolean).sort((a,b)=>a[0]-b[0]);
