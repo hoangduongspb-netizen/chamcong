@@ -92,7 +92,7 @@ const tier=(list,v)=>list.reduce((r,x)=>(x.over?v>x.from:v>=x.from)&&x.from>=r.f
 /* quên chấm ra: máy chủ nhắc (qrAt); trong 24 giờ có gửi đơn sửa công hoặc quản lý sửa giờ ra thì không tính.
    Quá 24 giờ chưa sửa = 1 lần (3 lần = 1 lỗi). Quản lý tick tay (qrForce) hoặc bỏ tick (qrMien). */
 const qrState=(day,date,emp)=>{
-  if(!day||day.qrMien)return'';if(day.qrForce)return'tinh';if(!day.qrAt)return'';
+  if(!day||day.qrMien||MIEN_QR.includes(date.slice(0,7)))return'';if(day.qrForce)return'tinh';if(!day.qrAt)return'';
   const lim=Date.parse(day.qrAt)+864e5;
   if(day.fixAt&&Date.parse(day.fixAt)<=lim)return'';
   /* tự chấm ra muộn (làm thêm quá giờ đăng ký) thì không phải quên; quản lý sửa giờ ra thì có fixAt và xét hạn ở trên */
@@ -104,6 +104,8 @@ const isQR=(day,date,emp)=>qrState(day,date,emp)==='tinh';
 const qrHan=day=>{const x=new Date(Date.parse(day.qrAt)+864e5);return pad(x.getHours())+':'+pad(x.getMinutes())+' '+pad(x.getDate())+'/'+pad(x.getMonth()+1)};
 /* tháng được miễn lỗi không đăng ký ca (chủ shop cho miễn 01/01/2027). Xoá tháng khỏi danh sách là tính lại như cũ. */
 const MIEN_DK=['2026-12'];
+/* tháng được miễn lỗi quên chấm ra, cùng cách dùng */
+const MIEN_QR=['2026-12'];
 const loiDK=(day,date)=>!!(day&&day.nodk)&&!MIEN_DK.includes(date.slice(0,7));
 function calcMonth(att,adj,month,c){
   let total=0,norm=0,ot=0,holm=0,pay=0,cong=0,open=0,nodk=0,qr=0;const days=[];
@@ -249,7 +251,7 @@ function vCC(){
     if(ed){
       h+=day.segs.map((s,i)=>`<div class="seg"><b style="width:3.5em">Ca ${i+1}</b>
       <label>Vào <input type="time" id="in-${e.id}-${i}" data-f="in" data-e="${e.id}" data-i="${i}" value="${esc(s.in)}"></label><label>Ra <input type="time" id="out-${e.id}-${i}" data-f="out" data-e="${e.id}" data-i="${i}" value="${esc(s.out)}"></label><button class="del" data-act="rmseg" data-e="${e.id}" data-i="${i}">Xoá</button></div>`).join('');
-      h+=`<div class="bar">${day.segs.length<2?`<button data-act="addseg" data-e="${e.id}">+ Thêm lượt vào–ra</button>`:''}<label><input type="checkbox" id="qr-${e.id}" data-f="qr" data-e="${e.id}"${isQR(day,date,e.id)?' checked':''}> Tính là quên chấm ra</label>${MIEN_DK.includes(date.slice(0,7))?'<span class="mute">Tháng này miễn lỗi không đăng ký ca</span>':`<label><input type="checkbox" id="nodk-${e.id}" data-f="nodk" data-e="${e.id}"${day.nodk?' checked':''}> Tính lỗi không đăng ký ca</label>`}<label><input type="checkbox" id="hol-${e.id}" data-f="hol" data-e="${e.id}"${r.hol?' checked':''}> Tính lương ngày lễ</label></div>`;
+      h+=`<div class="bar">${day.segs.length<2?`<button data-act="addseg" data-e="${e.id}">+ Thêm lượt vào–ra</button>`:''}${MIEN_QR.includes(date.slice(0,7))?'<span class="mute">Tháng này miễn lỗi quên chấm ra</span>':`<label><input type="checkbox" id="qr-${e.id}" data-f="qr" data-e="${e.id}"${isQR(day,date,e.id)?' checked':''}> Tính là quên chấm ra</label>`}${MIEN_DK.includes(date.slice(0,7))?'<span class="mute">Tháng này miễn lỗi không đăng ký ca</span>':`<label><input type="checkbox" id="nodk-${e.id}" data-f="nodk" data-e="${e.id}"${day.nodk?' checked':''}> Tính lỗi không đăng ký ca</label>`}<label><input type="checkbox" id="hol-${e.id}" data-f="hol" data-e="${e.id}"${r.hol?' checked':''}> Tính lương ngày lễ</label></div>`;
     }
     if(day.segs.some(s=>{const p=span(s);return p&&p[1]-p[0]>960}))h+=`<span class="bad">Có lượt dài quá 16 giờ (quên chấm ra) nên chưa tính giờ. Bấm Sửa giờ để nhập giờ ra đúng.</span>`;
     const spans=day.segs.map(span).filter(Boolean).sort((a,b)=>a[0]-b[0]);
