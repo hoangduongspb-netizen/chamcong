@@ -256,11 +256,104 @@ function vCC(){
   return h;
 }
 const rows=()=>emps(true).map(e=>({e,p:payroll(e.id,month,S.att,S.adj,{...cfg(),starts:Object.fromEntries(Object.entries(S.emps).map(([k,v])=>[k,v.start]))})})).filter(x=>x.e.active!==false||x.p.total||x.p.carry||x.p.bonus);
+/* ===== nhập bảng chấm công tháng từ file Excel (mỗi dòng một ngày: Họ và tên, Ngày, Checkin, Checkout, Giờ OT) ===== */
+let imp=null;
+const loadXLSX=()=>window.XLSX?Promise.resolve():new Promise((ok,no)=>{const x=document.createElement('script');x.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';x.onload=ok;x.onerror=()=>no(new Error('Không tải được bộ đọc Excel. Kiểm tra mạng rồi thử lại.'));document.head.appendChild(x)});
+const norm=v=>String(v??'').normalize('NFC').toLowerCase().replace(/\([^)]*\)/g,' ').replace(/[\u00a0\u200b-\u200d\ufeff.]/g,' ').replace(/\s+/g,' ').trim();
+const impDate=v=>{if(typeof v==='number'&&v>40000)return new Date(Math.round((Math.floor(v)-25569)*864e5)).toISOString().slice(0,10);
+  const t=String(v??'').trim();let m=/^(\d{4})-(\d\d)-(\d\d)/.exec(t);if(m)return m[1]+'-'+m[2]+'-'+m[3];m=/^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(t);return m?m[3]+'-'+pad(+m[2])+'-'+pad(+m[1]):null};
+const impTime=v=>{if(typeof v==='number'&&v>=0&&v<1){const m=Math.floor(v*1440+1e-6);return pad(Math.floor(m/60))+':'+pad(m%60)}const m=/^\s*(\d{1,2}):(\d\d)/.exec(String(v??''));return m&&+m[1]<24?pad(+m[1])+':'+m[2]:''};
+/* khớp tên: trùng hết các chữ; hoặc tên trên app nằm gọn trong tên ở file (Lưu Hải Yến → Hải Yến) và chỉ có một người như vậy */
+function impMatch(name){
+  const a=norm(name).split(' '),L=emps(true).map(e=>({id:e.id,t:norm(e.name).split(' ')}));
+  const same=L.filter(x=>x.t.length===a.length&&x.t.every(w=>a.includes(w)));if(same.length===1)return same[0].id;
+  const sub=same.length?[]:L.filter(x=>x.t.length>1&&x.t.every(w=>a.includes(w)));return sub.length===1?sub[0].id:'';
+}
+async function impRead(file){
+  await loadXLSX();
+  const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});let H=null,rows=null,hr=0;
+  for(const sn of wb.SheetNames){rows=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:''});
+    hr=rows.slice(0,15).findIndex(x=>{const h=x.map(norm);return h.some(y=>/họ (và )?tên/.test(y))&&h.includes('ngày')&&h.some(y=>/^check ?in$/.test(y))&&h.some(y=>/^check ?out$/.test(y))});
+    if(hr>=0){H=rows[hr].map(norm);break}}
+  if(!H)throw new Error('Không thấy các cột Họ và tên, Ngày, Checkin, Checkout trong file.');
+  const col=re=>H.findIndex(x=>re.test(x)),cM=col(/^mã nhân viên$/),cN=col(/họ (và )?tên/),cD=H.indexOf('ngày'),cI=col(/^check ?in$/),cO=col(/^check ?out$/),cT=col(/^giờ ot chưa/);
+  const P={},dates=new Set();
+  for(const x of rows.slice(hr+1)){
+    const name=String(x[cN]??'').trim(),d=impDate(x[cD]);if(!name||!d)continue;
+    const p=P[(cM>=0?x[cM]:'')+'|'+name]||(P[(cM>=0?x[cM]:'')+'|'+name]={name,days:{}}),i=impTime(x[cI]),o=impTime(x[cO]),ot=cT>=0?+x[cT]||0:0;
+    dates.add(d);if(!i&&!o&&!ot)continue;
+    const y=p.days[d]||(p.days[d]={segs:[],ot:0});if(i||o)y.segs.push({in:i,out:o});y.ot+=ot;
+  }
+  const ms=[...new Set([...dates].map(d=>d.slice(0,7)))];
+  if(ms.length!==1)throw new Error('File phải gồm đúng một tháng. Tháng trong file: '+(ms.join(', ')||'không có'));
+  const people=Object.values(P).filter(p=>Object.keys(p.days).length);
+  for(const p of people){
+    p.emp=impMatch(p.name);p.qua=[];p.otSot=[];
+    for(const[d,y]of Object.entries(p.days)){y.segs.sort((a,b)=>(a.in||'99').localeCompare(b.in||'99'));y.segs=y.segs.map((s,i)=>({ca:i?2:1,...s}))}
+    /* máy chấm công cắt ở 23:59, phần sau nửa đêm nằm ở cột Giờ OT của chính ngày đó hoặc ngày hôm sau: nối vào ca 23:59 */
+    for(const[d,y]of Object.entries(p.days).sort()){if(!y.ot)continue;
+      const c=[shift(d,-1),d].find(k=>{const g=p.days[k]?.segs,l=g&&g[g.length-1];return l&&l.out==='23:59'}),m=Math.round(y.ot*60);
+      if(!c||m>=360){p.otSot.push([d,y.ot]);continue}
+      const g=p.days[c].segs,l=g[g.length-1];l.out=pad(Math.floor(m/60))+':'+pad(m%60);p.qua.push([c,l.out])}
+  }
+  return{file:file.name,month:ms[0],people,giu:false};
+}
+/* dựng bản ghi công mới từ file + lựa chọn trên màn hình, chưa lưu gì */
+function impBuild(){
+  const out={docs:{},khac:[],app:[],thieu:[],dai:[],trung:[]},dem={};
+  for(const p of imp.people)if(p.emp){dem[p.emp]=(dem[p.emp]||0)+1}
+  for(const id in dem)if(dem[id]>1)out.trung.push(id);
+  for(const p of imp.people){if(!p.emp)continue;
+    const k=p.emp+'_'+imp.month,cu=S.att[k]||{},doc=clone(cu);doc.emp=p.emp;doc.month=imp.month;doc.days=doc.days||{};
+    const T=g=>(g||[]).map(s=>(s.in||'?')+'–'+(s.out||'…')).join(', ');
+    for(const[d,y]of Object.entries(p.days)){if(!y.segs.length)continue;
+      const n=String(+d.slice(8)),old=doc.days[n]||{},co=(old.segs||[]).length;
+      if(co&&T(old.segs)!==T(y.segs)){out.khac.push([p.emp,d,T(old.segs),T(y.segs)]);if(imp.giu)continue}
+      if(y.segs.some(s=>!s.in||!s.out))out.thieu.push([p.emp,d]);
+      if(y.segs.length>2)out.dai.push([p.emp,d]);
+      const moi={...old,segs:clone(y.segs)};
+      if(qrState(old,d,p.emp)==='tinh')moi.qrForce=true;      /* lần quên chấm ra đã tính thì vẫn giữ */
+      doc.days[n]=moi;
+    }
+    for(const[n,x]of Object.entries(cu.days||{})){const d=imp.month+'-'+pad(+n);if((x.segs||[]).length&&!(p.days[d]?.segs||[]).length)out.app.push([p.emp,d,T(x.segs)])}
+    out.docs[k]=doc;
+  }
+  return out;
+}
+function impView(){
+  let h=`<details class="card"${imp?' open':''}><summary><b>Nhập bảng chấm công tháng từ file Excel</b></summary><span class="mute">File có các cột Họ và tên, Ngày, Checkin, Checkout (mỗi dòng một ngày). Chọn file xong app hiện bảng xem trước, bấm "Nhập vào app" mới lưu.</span><input type="file" id="impfile" accept=".xlsx,.xls">`;
+  if(imp){
+    const b=impBuild(),N=id=>esc(S.emps[id]?.name||id),D=d=>d.slice(8)+'/'+d.slice(5,7),atts={...S.att,...b.docs},c={...cfg(),starts:Object.fromEntries(Object.entries(S.emps).map(([k,v])=>[k,v.start]))};
+    const opt=p=>`<option value="">Bỏ qua người này</option>`+emps(true).map(e=>`<option value="${e.id}"${e.id===p.emp?' selected':''}>${esc(e.name)}</option>`).join('');
+    const list=(t,a,f,cl='')=>a.length?`<span class="${cl}">${t}</span><div class="mute" style="max-height:180px;overflow:auto">${a.map(f).join('<br>')}</div>`:'';
+    let tong=0;
+    const tr=imp.people.map((p,i)=>{const r=p.emp&&payroll(p.emp,imp.month,atts,S.adj,c);if(r)tong+=r.month;
+      return `<tr><td>${esc(p.name)}</td><td><select id="impmap-${i}" data-f="impmap" data-i="${i}" aria-label="Tên trên app của ${esc(p.name)}">${opt(p)}</select></td>${r?[r.cong,hm(r.total),hm(r.ot),vnd(r.month)].map(x=>`<td class="num">${x}</td>`).join(''):'<td colspan="4" class="bad">Chưa chọn tên trên app</td>'}</tr>`}).join('');
+    h+=`<b>${esc(imp.file)} · tháng ${imp.month.slice(5)}/${imp.month.slice(0,4)}</b>
+    <div class="scroll"><table><thead><tr><th>Tên trong file</th><th>Tên trên app</th><th>Công</th><th>Tổng giờ</th><th>Tăng ca</th><th>Thu nhập tháng</th></tr></thead><tbody>${tr}</tbody><tfoot><tr><td>Tổng</td><td colspan="4"></td><td class="num">${vnd(tong)}</td></tr></tfoot></table></div>
+    ${list('Giờ làm qua nửa đêm, lấy từ cột Giờ OT:',imp.people.flatMap(p=>p.qua.map(x=>[p.name,...x])),x=>`${esc(x[0])} · ca ngày ${D(x[1])} ra lúc ${x[2]}`)}
+    ${list('Giờ OT chưa ghép được vào ca nào, hãy tự sửa ở tab Chấm công:',imp.people.flatMap(p=>p.otSot.map(x=>[p.name,...x])),x=>`${esc(x[0])} · ${D(x[1])} · ${x[2]} giờ`,'bad')}
+    ${list('Thiếu giờ vào hoặc giờ ra:',b.thieu,x=>N(x[0])+' · '+D(x[1]),'bad')}${list('Ngày có hơn 2 lượt:',b.dai,x=>N(x[0])+' · '+D(x[1]),'bad')}
+    ${list(`${b.khac.length} ngày app đã có giờ khác với file:`,b.khac,x=>`${N(x[0])} · ${D(x[1])} · app ${esc(x[2])} · file ${esc(x[3])}`,'bad')}
+    ${b.khac.length?`<label><input type="checkbox" id="impgiu" data-f="impgiu"${imp.giu?' checked':''}> Các ngày này giữ giờ trên app (bỏ tick = lấy theo file)</label>`:''}
+    ${list('Ngày chỉ có trên app, file để trống (app giữ nguyên):',b.app,x=>`${N(x[0])} · ${D(x[1])} · ${esc(x[2])}`,'bad')}
+    ${b.trung.length?`<span class="bad">Hai người trong file đang cùng chọn một tên: ${b.trung.map(N).join(', ')}. Hãy chọn lại.</span>`:''}
+    <div class="bar"><button class="pri" data-act="impok"${b.trung.length||!Object.keys(b.docs).length?' disabled':''}>Nhập vào app</button><button data-act="impno">Huỷ</button></div>`}
+  return h+'</details>';
+}
+function impSave(){
+  if(!imp)return;const b=impBuild();if(b.trung.length)return;const t=imp;imp=null;month=t.month;
+  const ids=Object.keys(b.docs);for(const k of ids)save('att',k,b.docs[k]);
+  say('Đang lưu chấm công của '+ids.length+' người, đừng đóng trang…');
+  queue=queue.then(()=>{if(ids.every(k=>JSON.stringify(S.att[k])===JSON.stringify(b.docs[k]))&&!/Không kết nối|Hết phiên|vừa được người khác|[Ll]ỗi/.test($('#msg').textContent))say('Đã nhập xong chấm công tháng '+t.month.slice(5)+'/'+t.month.slice(0,4)+' cho '+ids.length+' người.')});
+  render(true);
+}
 const COLS=[['Công',p=>p.cong],['Giờ',p=>+p.hours.toFixed(2)],['Giờ tăng ca',p=>+(p.ot/60).toFixed(2)],['Lương giờ',p=>p.wage,1],['Chuyên cần',p=>p.cc,1],['Đủ giờ',p=>p.dg,1],['Đi lại',p=>p.dl,1],['Phụ cấp',p=>p.pc,1],['Phạt lỗi',p=>-p.fine,1],['Thưởng khác',p=>p.bonus,1],['Nợ tháng trước',p=>p.carry,1],['Phải trả',p=>p.due,1],['Đã trả',p=>p.paid,1],['Còn nợ',p=>p.left,1]];
 function vBL(){
   const R=rows();
   let h=`<div class="bar"><label>Tháng <input type="month" id="month" value="${month}"></label><button data-act="csv">Xuất file CSV</button></div>`;
   if(!R.length)return h+emptyCard();
+  h+=impView();
   h+=chotBar(R);
   const fmt=(v,money)=>money?vnd(v):v.toLocaleString('vi-VN');
   h+=`<div class="scroll"><table><thead><tr><th>Nhân viên</th>${COLS.map(c=>`<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${R.map(({e,p})=>`<tr><td><button data-act="sel" data-e="${e.id}">${esc(e.name)}</button></td>${COLS.map(c=>`<td class="num">${fmt(c[1](p),c[2])}</td>`).join('')}</tr>`).join('')}</tbody>
@@ -592,6 +685,8 @@ document.addEventListener('click',ev=>{
   else if(act==='sel'){sel=e;render(true);$('#slip')?.scrollIntoView({block:'start'});return}
   else if(act==='chot')return chot(false);
   else if(act==='unchot')return chot(true);
+  else if(act==='impok')return impSave();
+  else if(act==='impno')imp=null;
   else if(act==='csv')return exportCSV();
   else if(act==='toggle')return save('emps',e,{...S.emps[e],active:S.emps[e].active===false});
   else if(act==='rmemp'){
@@ -620,6 +715,9 @@ document.addEventListener('change',ev=>{
   if(t.id==='week'){if(t.value)week=mon(t.value);return render(true)}
   if(t.id==='month'){if(t.value){month=t.value}return render()}
   if(t.id==='pmonth'){pmonth=t.value;return render(true)}
+  if(t.id==='impfile'){const x=t.files[0];t.value='';if(x){say('Đang đọc file…');impRead(x).then(r=>{imp=r;say('');render(true)}).catch(e=>{imp=null;say(e.message);render(true)})}return}
+  if(f==='impmap'){if(imp)imp.people[+i].emp=t.value;return render(true)}
+  if(f==='impgiu'){if(imp)imp.giu=t.checked;return render(true)}
   if(!f)return;
   if(f==='qr')editDay(e,date,day=>{if(t.checked){day.qrForce=true;delete day.qrMien}else{day.qrMien=true;delete day.qrForce}});
   else if(f==='mienqr')editAdj(e,'mienQR',t.checked?true:null);
