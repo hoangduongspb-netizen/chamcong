@@ -173,6 +173,9 @@ const DOW=['T2','T3','T4','T5','T6','T7','CN'];
 const S={emps:{},att:{},adj:{},cfg:{},req:{},lich:{},tb:{}};
 let ready=false,tab='cc',date=ymd(new Date()),month=date.slice(0,7),week=mon(date),sel=null,openEdit={},armed=null;
 const cfg=()=>{const c={...DEF};for(const[k,v]of Object.entries(S.cfg.main||{}))if(v!=null)c[k]=v;return c};
+/* quản lý chỉ vào xem, không đi làm (tháng đang xem và tháng trước đều không chấm công) thì không hiện trong danh sách chấm công, lịch ca, bảng lương.
+   Tên vẫn còn ở màn hình đăng nhập và tab Nhân viên. */
+const diLam=(e,m)=>!e.manager||[m,prevMonth(m)].some(x=>Object.values((S.att[e.id+'_'+x]||{}).days||{}).some(d=>(d.segs||[]).length));
 const emps=all=>Object.entries(S.emps).map(([id,e])=>({id,...e})).filter(e=>all||e.active!==false).sort((a,b)=>a.name.localeCompare(b.name,'vi'));
 const plan=(id,d)=>((S.lich[id+'_'+mon(d)]||{}).days||{})[wd(d)]||'';
 const planTxt=(code,c)=>code?code.split('+').map(k=>c.shifts[k]?c.shifts[k][0]:k).join(' + '):'Nghỉ';
@@ -329,7 +332,7 @@ const attUpload=()=>{
 };
 /* ===== quản lý: chấm công theo ngày ===== */
 function vCC(){
-  const c=cfg(),list=emps(),isToday=date===ymd(new Date());
+  const c=cfg(),list=emps().filter(e=>diLam(e,date.slice(0,7))),isToday=date===ymd(new Date());
   let h=`<div class="bar daybar"><button data-act="day" data-v="-1" aria-label="Ngày trước">‹</button><input type="date" id="date" value="${date}"><button data-act="day" data-v="1" aria-label="Ngày sau">›</button><button data-act="today">Hôm nay</button><b class="dlabel">${DOW[wd(date)]} ${dmy(date)}</b>${isToday?'<span class="tag good">Hôm nay</span>':'<span class="tag bad">Không phải hôm nay</span>'}</div>`;
   h+=attUpload();
   if(!list.length)return h+emptyCard();
@@ -430,7 +433,7 @@ const lichUpload=()=>{
 };
 /* ===== quản lý: lịch phân ca theo tuần ===== */
 function vLich(){
-  const c=cfg(),list=emps(),ds=[0,1,2,3,4,5,6].map(i=>shift(week,i));
+  const c=cfg(),list=emps().filter(e=>diLam(e,shift(week,6).slice(0,7))),ds=[0,1,2,3,4,5,6].map(i=>shift(week,i));
   let h=`<div class="bar"><button data-act="week" data-v="-7" aria-label="Tuần trước">‹</button><label>Tuần có ngày <input type="date" id="week" value="${week}"></label><button data-act="week" data-v="7" aria-label="Tuần sau">›</button><button data-act="thisweek">Tuần này</button><button data-act="copyweek">Chép lịch tuần trước</button></div>
   <p class="mute">${Object.entries(c.shifts).map(([k,s])=>`${s[0]} ${s[1]}–${s[2]}`).join(' · ')}</p>${lichUpload()}`;
   if(!list.length)return h+emptyCard();

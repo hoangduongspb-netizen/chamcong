@@ -166,6 +166,9 @@ const rangeOf=code=>{const m=/^(\d\d:\d\d)-(\d\d:\d\d)$/.exec(code||'');if(m)ret
 const dkTxt=code=>/^\d\d:\d\d-\d\d:\d\d$/.test(code||'')?code.replace('-','–'):code==='N'?'Nghỉ':code?code.split('+').map(k=>CA_KHO[k]?CA_KHO[k][0]+' '+CA_KHO[k][1].slice(0,2)+'–'+CA_KHO[k][2].slice(0,2)+'h':k).join(' + '):'';
 let db=null,dl=null,ready=false,tab='cc',date=ymd(new Date()),month=date.slice(0,7),sel=null,openEdit={},armed=null;
 const cfg=()=>({...DEF,...(S.cfg.main||{})});
+/* quản lý chỉ vào xem, không đi làm (tháng đang xem và tháng trước đều không chấm công) thì không hiện trong danh sách chấm công, lịch ca, bảng lương.
+   Tên vẫn còn ở màn hình đăng nhập và tab Nhân viên. */
+const diLam=(e,m)=>!e.manager||[m,prevMonth(m)].some(x=>Object.values((S.att[e.id+'_'+x]||{}).days||{}).some(d=>(d.segs||[]).length));
 const emps=(all)=>Object.entries(S.emps).map(([id,e])=>({id,...e})).filter(e=>all||e.active!==false).sort((a,b)=>a.name.localeCompare(b.name,'vi'));
 
 function say(t){const m=$('#msg');m.textContent=t;m.hidden=!t}
@@ -231,7 +234,7 @@ function timeline(segs,c){
 const emptyCard=()=>`<div class="card empty"><h2>Chưa có nhân viên</h2><p class="mute">Thêm nhân viên để bắt đầu chấm công, hoặc tạo một người mẫu để xem cách tính lương.</p><div class="bar" style="justify-content:center"><button class="pri" data-act="tab" data-v="nv">Thêm nhân viên</button></div></div>`;
 
 function vCC(){
-  const c=cfg(),list=emps(),isToday=date===ymd(new Date()),isHol=c.holidays.includes(date);
+  const c=cfg(),list=emps().filter(e=>diLam(e,date.slice(0,7))),isToday=date===ymd(new Date()),isHol=c.holidays.includes(date);
   let h=`<div class="bar daybar"><button data-act="day" data-v="-1" aria-label="Ngày trước">‹</button><input type="date" id="date" value="${date}"><button data-act="day" data-v="1" aria-label="Ngày sau">›</button><button data-act="today">Hôm nay</button><b class="dlabel">${DOW[wd(date)]} ${dmy(date)}</b>${isToday?'<span class="tag good">Hôm nay</span>':'<span class="tag bad">Không phải hôm nay</span>'}${isHol?`<span class="tag bad">Ngày lễ ×${c.holMult}</span>`:''}</div>`;
   if(!list.length)return h+emptyCard();
   for(const e of list){
@@ -260,7 +263,7 @@ function vCC(){
   }
   return h;
 }
-const rows=()=>emps(true).map(e=>({e,p:payroll(e.id,month,S.att,S.adj,{...cfg(),starts:Object.fromEntries(Object.entries(S.emps).map(([k,v])=>[k,v.start]))})})).filter(x=>x.e.active!==false||x.p.total||x.p.carry||x.p.bonus);
+const rows=()=>emps(true).filter(e=>diLam(e,month)||S.adj[e.id+'_'+month]).map(e=>({e,p:payroll(e.id,month,S.att,S.adj,{...cfg(),starts:Object.fromEntries(Object.entries(S.emps).map(([k,v])=>[k,v.start]))})})).filter(x=>x.e.active!==false||x.p.total||x.p.carry||x.p.bonus);
 /* ===== nhập bảng chấm công tháng từ file Excel (mỗi dòng một ngày: Họ và tên, Ngày, Checkin, Checkout, Giờ OT) ===== */
 let imp=null;
 const loadXLSX=()=>window.XLSX?Promise.resolve():new Promise((ok,no)=>{const x=document.createElement('script');x.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';x.onload=ok;x.onerror=()=>no(new Error('Không tải được bộ đọc Excel. Kiểm tra mạng rồi thử lại.'));document.head.appendChild(x)});
