@@ -680,22 +680,34 @@ function vDon(){
   return all.slice(0,60).map(r=>`<section class="card"><div class="top"><span class="name">${esc(S.emps[r.emp]?.name||'?')}</span><span class="tag ${ST[r.status][1]}">${ST[r.status][0]}</span></div><span>${reqText(r)}</span>${r.status==='cho'?`<div class="bar"><button class="pri" data-act="ok" data-id="${r.id}">Duyệt</button><button class="del" data-act="no" data-id="${r.id}">Từ chối</button></div>`
   :r.status==='moi'?`<span class="mute">Ca đã được thêm vào lịch, nhân viên chấm công được.</span><div class="bar"><button class="pri" data-act="seen" data-id="${r.id}">Đã xem</button><button class="del" data-act="huyca" data-id="${r.id}">Huỷ ca này</button></div>`:''}</section>`).join('');
 }
+/* duyệt đơn thêm lượt: lượt đã chấm nằm gọn trong giờ xin thêm (bấm nhầm, hoặc mới chấm vào) thì được thay bằng giờ trong đơn;
+   trùng một phần với lượt khác thì không duyệt, để khỏi tính giờ hai lần */
+function themLuot(segs,r){
+  const [a,b]=span(r),thay=[],giu=[];let trung=null;
+  for(const s of segs){const x=toMin(s.in),p=span(s);
+    if(x!==null&&x>=a&&(p?p[1]<=b:!s.out&&x<b))thay.push(s);
+    else{giu.push(s);if(p&&Math.max(a,p[0])<Math.min(b,p[1]))trung=s}}
+  return{thay,giu,trung};
+}
+const gioTxt=s=>(s.in||'?')+'–'+(s.out||'chưa ra');
 function decide(id,ok){
-  const r=S.req[id];if(!r||r.status!=='cho')return;
+  const r=S.req[id];if(!r||r.status!=='cho')return;let bo='';
   if(r.type==='ca'){if(ok)setPlanDate(r.emp,r.date,mergeCode(plan(r.emp,r.date),r.code));say('');save('req',id,{...r,status:ok?'duyet':'tuchoi'});return render(true)}
   if(ok){
     const same=s=>r.old&&s.in===r.old.in&&s.out===r.old.out;
-    const day=getDay(r.emp,r.date);
+    const day=getDay(r.emp,r.date),t=r.type==='add'?themLuot(day.segs,r):null;
     if(r.type!=='add'&&!day.segs.some(same))return say('Lượt công trong đơn đã thay đổi. Hãy từ chối đơn hoặc sửa tay ở tab Chấm công.');
-    if(r.type==='add'&&day.segs.length>=2)return say('Ngày này đã đủ 2 lượt. Hãy sửa tay ở tab Chấm công.');
+    if(t&&t.trung)return say('Đơn này trùng giờ với lượt '+gioTxt(t.trung)+' đã có, duyệt sẽ tính giờ hai lần. Hãy từ chối đơn hoặc sửa tay ở tab Chấm công.');
+    if(t&&t.giu.length>=2)return say('Ngày này đã đủ 2 lượt. Hãy sửa tay ở tab Chấm công.');
     editDay(r.emp,r.date,d=>{
       const i=d.segs.findIndex(same);
-      if(r.type==='add')d.segs.push({ca:d.segs.length?2:1,in:r.in,out:r.out});
+      if(t)d.segs=[...t.giu,{in:r.in,out:r.out}].sort((x,y)=>(x.in||'99').localeCompare(y.in||'99')).map((s,j)=>({...s,ca:j?2:1}));
       else if(r.type==='del'){d.segs.splice(i,1);d.segs.forEach((s,j)=>s.ca=j?2:1)}
       else d.segs[i]={ca:d.segs[i].ca,in:r.in,out:r.out};
     });
+    if(t&&t.thay.length)bo='Đã duyệt. Lượt '+t.thay.map(gioTxt).join(', ')+' nằm trong giờ của đơn nên được thay bằng '+gioTxt(r)+'.';
   }
-  say('');save('req',id,{...r,status:ok?'duyet':'tuchoi'});render(true);
+  say(bo);save('req',id,{...r,status:ok?'duyet':'tuchoi'});render(true);
 }
 async function login(){
   if(working)return;working=true;
